@@ -1,0 +1,39 @@
+package fixture;
+import java.util.HashSet;
+import java.util.Set;
+import dev.own.hooks.core.DexInstallScheduler;
+
+/** Test shell: production lifecycle methods are extracted verbatim by the runner. */
+public final class ResolverLifecycleFixture {
+    private static final String TAG = "[fixture]";
+    private final Set<String> attemptedResolvers = new HashSet<>();
+    private final Set<String> failedResolvers = new HashSet<>();
+    private final ThreadLocal<String> activeResolver = new ThreadLocal<>();
+    private boolean cacheLoadAttempted = true;
+    private boolean readyA;
+    private int scansA;
+    private int scansEmpty;
+
+    private boolean ensureSnapshotLoaded() { return false; }
+    private void saveCache() {}
+    public boolean isReadyA() { return readyA; }
+    public int scansA() { return scansA; }
+    public int scansEmpty() { return scansEmpty; }
+    public boolean hasAttempted(String name) { return attemptedResolvers.contains(name); }
+    public void scanA(boolean fail) {
+        scansA++;
+        if (fail) throw new IllegalStateException("synthetic transient failure");
+        readyA = true;
+    }
+    public void scanEmpty() { scansEmpty++; }
+    public boolean requestA() { return skipCapability("A", this::isReadyA, () -> scanA(DexInstallScheduler.shouldFail())); }
+    public boolean requestEmpty() { return skipCapability("empty", () -> false, this::scanEmpty); }
+    public boolean markReadyBAfterFailure() {
+        boolean a = runResolver("A", () -> { throw new IllegalStateException("A failed"); });
+        boolean b = runResolver("B", () -> {});
+        return !a && b && !hasResolverFailure("B");
+    }
+
+    // Extracted production methods inserted here.
+    /*EXTRACTED_METHODS*/
+}

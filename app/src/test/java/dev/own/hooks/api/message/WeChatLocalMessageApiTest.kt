@@ -223,7 +223,9 @@ class WeChatLocalMessageApiTest {
         assertEquals(0L, api.getStoredMessageCreateTime(TALKER, SERVER_ID))
         assertEquals(0L, number(storage, "insertCalls"))
         assertEquals(0L, staticNumber(REGISTRY, "serviceGetterCalls"))
-        assertEquals(resolveCalls, number(finder, "resolveCalls"))
+        // Unknown versions enter discovery for insertion and lookup. This fixture
+        // deliberately has no dynamic graph, so neither operation may acknowledge a write.
+        assertEquals(resolveCalls + 2L, number(finder, "resolveCalls"))
         assertTrue(errors().all { field(it, "message").toString().contains("host=unknown") })
     }
 

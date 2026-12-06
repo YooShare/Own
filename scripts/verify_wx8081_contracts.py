@@ -263,7 +263,15 @@ def jvm_checks():
             public g56.g l() {{return null;}} public f06.g k() {{return null;}}'''
         put('tk2/h4.java', 'package tk2; public class h4 {' + methods + '}')
         put('fixture/Wrong.java', 'package fixture; public class Wrong {' + methods.replace('h4(', 'Wrong(') + '}')
-        put('dev/own/utils/KavaReflector.java', 'package dev.own.utils; public class KavaReflector { public static java.util.List<java.lang.reflect.Method> declaredMethods(Class<?> c) { return java.util.Arrays.asList(c.getDeclaredMethods()); }}')
+        put('android/view/View.java', 'package android.view; public class View {}')
+        put('android/app/Activity.java', 'package android.app; public class Activity {}')
+        put('android/os/Bundle.java', 'package android.os; public class Bundle {}')
+        put('dev/own/utils/KavaReflector.java', '''package dev.own.utils; public class KavaReflector {
+            public static java.util.List<java.lang.reflect.Method> declaredMethods(Class<?> c) { return java.util.Arrays.asList(c.getDeclaredMethods()); }
+            public static java.lang.reflect.Field findFieldRecursive(Class<?> c,String n) { for(;c!=null;c=c.getSuperclass())try{return c.getDeclaredField(n);}catch(NoSuchFieldException e){}return null; }
+            public static java.lang.reflect.Method findDeclaredMethod(Class<?> c,String n,Class<?>...p){try{return c.getDeclaredMethod(n,p);}catch(NoSuchMethodException e){return null;}}
+            public static java.lang.reflect.Method findMethodRecursive(Class<?> c,String n,Class<?>...p){for(;c!=null;c=c.getSuperclass()){java.lang.reflect.Method m=findDeclaredMethod(c,n,p);if(m!=null)return m;}return null;}
+        }''')
         put('ym5/d0.java', 'package ym5; public class d0 { public long m(String a,String b,android.content.ContentValues c){return 0;} public int q(String a,android.content.ContentValues b,String c,String[] d){return 0;} }')
         getter_assertions = '\n'.join('check("' + getter.split('(')[0] + '".equals(p.messageGetterName("' + field.split(':')[0] + '")),"getter ' + getter + '");' for getter, field in GETTERS.items())
         put('Suite.java', '''import dev.own.compat.*; public class Suite {
@@ -307,7 +315,7 @@ def jvm_checks():
                 System.out.println("Actual production Java contracts JVM PASS assertions="+count);
             }}''')
         production = ROOT / 'app/src/main/java/dev/own/compat'
-        files += [str(production / name) for name in ['WeChatHostProfile.java', 'FinderDetailContract.java', 'DatabaseWrapperContract.java']]
+        files += [str(production / name) for name in ['WeChatHostProfile.java', 'FinderDetailContract.java', 'DatabaseWrapperContract.java', 'DynamicFeatureContracts.java']]
         output = folder / 'classes'
         subprocess.run([javac, '-encoding', 'UTF-8', '-d', str(output)] + files, check=True, timeout=60)
         subprocess.run([java, '-cp', str(output), 'Suite'], check=True, timeout=30)

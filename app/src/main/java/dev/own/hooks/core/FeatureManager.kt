@@ -13,7 +13,7 @@ class FeatureManager {
     private val installedFeatures = ArrayList<Feature>()
 
     fun register(feature: Feature?): FeatureManager {
-        if (feature != null) {
+        if (feature != null && features.none { it === feature }) {
             features.add(feature)
         }
         return this
@@ -26,6 +26,7 @@ class FeatureManager {
     fun installAll(context: FeatureContext) {
         val initializedFeatures = ArrayList<Feature>()
         for (feature in features) {
+            if (installedFeatures.any { it === feature }) continue
             val displayName = safeName(feature)
             try {
                 feature.onInit(context)
@@ -42,7 +43,8 @@ class FeatureManager {
                     continue
                 }
             } catch (e: Throwable) {
-                HLog.e("$TAG isEnabled 检查异常，默认启用: $displayName", e)
+                HLog.e("$TAG isEnabled 检查异常，跳过功能: $displayName", e)
+                continue
             }
 
             try {
@@ -61,8 +63,8 @@ class FeatureManager {
 
     fun notifyConfigChanged(context: FeatureContext, featureId: String?, key: String?) {
         for (feature in installedFeatures) {
-            if (featureId != null && featureId != feature.featureId()) continue
             try {
+                if (featureId != null && featureId != feature.featureId()) continue
                 feature.onConfigChanged(context, key)
             } catch (e: Throwable) {
                 HLog.e("$TAG onConfigChanged 异常: ${safeName(feature)}, error=$e", e)

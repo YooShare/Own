@@ -1,6 +1,8 @@
 # Own 个人 AI 编码指南
 
-> **2026-12-07 当前修订（优先于下文迁移前记录）**：用户已明确要求 Own 新项目 `1.0.0 / Code1`，applicationId / namespace 均为 `dev.own`，自有源码目录为 `app/src/main/java/dev/own`；旧 `dev.yoo` / Hchat 标识只留在历史资料与兼容读取边界。下文关于“保留 dev.yoo 当前 namespace”“未提供目标 APK”“签名尚未创建”的描述是初始化时期记录，不能作为当前状态。
+> **1.0.1 跨版本修订（优先于下文旧版本门规则）**：用户已要求未知微信版本也能加载并逐项动态定位。启动门保留包名/精确进程/64位/框架身份和有效版本元数据；已知profile只做快速路径，未匹配时按特征、完整签名和调用关系定位，单项失败不会让整个模块退出。缓存包括完整宿主/已加载补丁身份和功能schema，描述符在当前ClassLoader重解析，扫描不得在主线程执行。当前版本1.0.1/Code2、沿用原Own独立证书，实际构建与测试见 [验证记录](OWN_101_VALIDATION.md)，来源与能力边界见 [跨版本设计](OWN_101_CROSS_VERSION.md)。未知版本可加载不代表未来所有功能自动兼容。
+>
+> **2026-12-07 1.0.0 迁名修订（优先于下文迁移前记录）**：用户已明确要求 Own 新项目 `1.0.0 / Code1`，applicationId / namespace 均为 `dev.own`，自有源码目录为 `app/src/main/java/dev/own`；旧 `dev.yoo` / Hchat 标识只留在历史资料与兼容读取边界。下文关于“保留 dev.yoo 当前 namespace”“未提供目标 APK”“签名尚未创建”的描述是初始化时期记录，不能作为当前状态。
 >
 > 本轮真实微信 APK 为 `8.0.81 / 3220 / arm64-v8a`，身份与调用证据见 [静态证据](WECHAT_8081_STATIC_EVIDENCE.md) 和 [专项合同](WECHAT_8081_CONTRACTS.md)。用户已要求清理 DexClub 产生的文件，本轮只使用本地 SDK 与标准库 DEX 解析器，不配置或调用 DexClub。
 >

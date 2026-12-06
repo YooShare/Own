@@ -82,6 +82,7 @@ def main():
     ]
     fixture_sources = sorted(FIXTURES.rglob('*.java'))
     fixture_sources.append(ROOT / 'app/src/main/java/dev/own/compat/WeChatHostProfile.java')
+    fixture_sources.append(ROOT / 'app/src/main/java/dev/own/compat/LocalMessageBinding.java')
     if not fixture_sources:
         raise SystemExit(f'Missing native-shaped Java fixtures: {FIXTURES}')
     for source in sources:

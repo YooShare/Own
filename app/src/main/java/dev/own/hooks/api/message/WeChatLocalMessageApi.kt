@@ -18,10 +18,11 @@ class WeChatLocalMessageApi(
         fun log(message: String)
     }
 
-    fun isAvailable(): Boolean = dexFinder?.let { it.hostProfile != null && it.hasLocalMessageApi() } == true
+    fun isAvailable(): Boolean = dexFinder?.hasLocalMessageApi() == true
 
     fun ensureReady() {
-        // This bounded resolver only repairs verified reflection bindings, without DexKit scans.
+        // Known bindings/cache restore are cheap. Dynamic searches are worker-only;
+        // UI callbacks request an asynchronous capability task instead of scanning here.
         dexFinder?.resolveLocalMessageApi()
     }
 
@@ -50,8 +51,12 @@ class WeChatLocalMessageApi(
         val finder = dexFinder ?: return 0L.also { log("插入系统消息失败: 本地消息API为空") }
         var stage = "prepare"
         return try {
-            val profile = requireNotNull(finder.hostProfile) { "宿主版本未匹配已验证配置" }
             ensureReady()
+            finder.dynamicLocalMessageBinding?.let { binding ->
+                stage = "dynamic native insert"
+                return binding.insert(talker, content, normalizeCreateTimeMillis(createTime))
+            }
+            val profile = requireNotNull(finder.hostProfile) { "本地消息特征尚未匹配" }
             check(finder.hasLocalMessageApi()) { "${profile.versionName} 原生本地消息API未就绪" }
             val insert = requireNotNull(finder.localMessageInsertMethod)
             val msg = KavaReflector.newInstance(requireNotNull(finder.localMessageCtor))
@@ -111,9 +116,13 @@ class WeChatLocalMessageApi(
         val finder = dexFinder ?: return 0L
         var lookupDescription = "unavailable"
         return try {
-            val profile = requireNotNull(finder.hostProfile) { "宿主版本未匹配已验证配置" }
-            lookupDescription = "${profile.storageClassName}.${profile.messageLookupMethodName}(String,long)"
             ensureReady()
+            finder.dynamicLocalMessageBinding?.let { binding ->
+                lookupDescription = "dynamic getBySvrId"
+                return binding.storedTime(talker, serverId)
+            }
+            val profile = requireNotNull(finder.hostProfile) { "本地消息特征尚未匹配" }
+            lookupDescription = "${profile.storageClassName}.${profile.messageLookupMethodName}(String,long)"
             if (!finder.hasLocalMessageApi()) return 0L
             val service = KavaReflector.invokeOrThrow(
                 requireNotNull(finder.localMessageServiceGetterMethod), null,

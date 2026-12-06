@@ -26,7 +26,10 @@ public final class WeChatVersionApi {
             Pattern.compile("(?:NEW_TINKER_ID|TINKER_ID)\\s*[=:]\\s*([^,}\\s]+)");
     private static final Pattern PATCH_ID_PATTERN =
             Pattern.compile("intent_patch_(?:new|old)_version\\s*[=:]\\s*([^,}\\s]+)");
-    private static final String STABLE_CACHE_SCOPE = "stable";
+    private static final Pattern LOADED_PATCH_PATTERN =
+            Pattern.compile("[/\\\\]tinker[/\\\\](patch-[^/\\\\,;\\]\\s]+)");
+    // Persistent package identity; loader instances are only diagnostic and are never persisted here.
+    private static final String CACHE_FORMAT = dev.own.dexkit.DexCacheIdentity.FORMAT;
 
     private final Context hostContext;
     private final ClassLoader classLoader;
@@ -128,11 +131,13 @@ public final class WeChatVersionApi {
         if (TextUtils.isEmpty(tinkerId)) tinkerId = readTinkerValue(context, "NEW_TINKER_ID");
         if (TextUtils.isEmpty(tinkerId)) tinkerId = readTinkerValue(context, "TINKER_ID");
         String patchId = match(PATCH_ID_PATTERN, loaderText);
-        if (TextUtils.isEmpty(patchId)) patchId = readPatchDirectoryName(context);
+        // Disk may contain a newer patch that this process has never loaded.
+        // Bind patch identity to the current loader's actual dex path, never the newest directory.
+        if (TextUtils.isEmpty(patchId)) patchId = match(LOADED_PATCH_PATTERN, loaderText);
         String classLoaderHash = loaderHash(loader);
 
         String cacheKey = buildCacheKey(packageName, versionName, versionCode,
-                clientVersion, tinkerId, patchId, sourceLastModified, STABLE_CACHE_SCOPE);
+                clientVersion, tinkerId, patchId, sourceLastModified, CACHE_FORMAT);
         return new WeChatVersionInfo(packageName, versionName, versionCode,
                 clientVersion, tinkerId, patchId, sourceLastModified,
                 classLoaderHash, cacheKey);
@@ -149,7 +154,7 @@ public final class WeChatVersionApi {
                                         String tinkerId,
                                         String patchId,
                                         long sourceLastModified,
-                                        String classLoaderHash) {
+                                        String cacheFormat) {
         StringBuilder sb = new StringBuilder();
         sb.append(safe(packageName))
                 .append('|').append(safe(versionName))
@@ -158,7 +163,7 @@ public final class WeChatVersionApi {
                 .append('|').append(safe(tinkerId))
                 .append('|').append(safe(patchId))
                 .append('|').append(sourceLastModified)
-                .append('|').append(safe(classLoaderHash));
+                .append('|').append(safe(cacheFormat));
         return sb.toString();
     }
 
@@ -220,29 +225,6 @@ public final class WeChatVersionApi {
         return "";
     }
 
-    private static String readPatchDirectoryName(Context context) {
-        try {
-            File tinkerDir = new File(context.getFilesDir().getParentFile(), "tinker");
-            File[] files = tinkerDir.listFiles();
-            if (files == null) return "";
-            long newestTime = 0L;
-            String newest = "";
-            for (File file : files) {
-                if (file == null || !file.isDirectory()) continue;
-                String name = file.getName();
-                if (TextUtils.isEmpty(name) || !name.startsWith("patch-")) continue;
-                long time = file.lastModified();
-                if (time >= newestTime) {
-                    newestTime = time;
-                    newest = name;
-                }
-            }
-            return newest;
-        } catch (Throwable ignored) {
-            return "";
-        }
-    }
-
     private static String match(Pattern pattern, String text) {
         if (pattern == null || TextUtils.isEmpty(text)) return "";
         try {
@@ -287,11 +269,12 @@ public final class WeChatVersionApi {
     }
 
     private static String loaderHash(ClassLoader loader) {
-        return Integer.toHexString(String.valueOf(loader).hashCode());
+        return loader == null ? "" : loader.getClass().getName() + "@"
+                + Integer.toHexString(System.identityHashCode(loader));
     }
 
     private static String safe(String value) {
-        return value != null ? value : "";
+        return value != null ? value.replace("%", "%25").replace("|", "%7C") : "";
     }
 
     private void log(String message) {

@@ -1,14 +1,23 @@
 package dev.own.dexkit
 
-/** 仅按微信包体与补丁身份判断定位缓存是否仍属于同一运行时。 */
+/** Persistent package/patch identity, independent of a process's ClassLoader instance. */
 object DexCacheIdentity {
+    const val FORMAT = "own-dex-v2"
+
     @JvmStatic
     fun sameRuntime(cachedKey: String?, runtimeKey: String?): Boolean {
-        if (cachedKey.isNullOrBlank() || runtimeKey.isNullOrBlank()) return false
-        if (cachedKey == runtimeKey) return true
-        val cached = cachedKey.split('|')
-        val runtime = runtimeKey.split('|')
-        if (cached.size < 7 || runtime.size < 7) return false
-        return cached.take(7) == runtime.take(7)
+        if (!isValid(cachedKey) || !isValid(runtimeKey)) return false
+        // Includes the format and every feature schema appended by the caller.
+        // Never discard a suffix: the old "stable" key silently ignored schema changes.
+        return cachedKey == runtimeKey
+    }
+
+    @JvmStatic
+    fun isValid(key: String?): Boolean {
+        if (key.isNullOrBlank()) return false
+        val parts = key.split('|')
+        return parts.size >= 8 && parts[7] == FORMAT && parts[0].isNotBlank() &&
+            parts[1].isNotBlank() && (parts[2].toLongOrNull() ?: 0L) > 0L &&
+            (parts[6].toLongOrNull() ?: 0L) > 0L
     }
 }

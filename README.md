@@ -2,19 +2,20 @@
 
 <img src="docs/assets/own-icon.png" width="120" alt="Own icon" />
 
-Own 是基于 wx-enh 3.0.7 / Code44 继续开发的个人微信增强模块。新项目版本为 **1.0.0 / Code1**，安装包和源码 namespace 均使用 **`dev.own`**，仅支持 ARM64 微信进程与 libxposed API102。
+Own 是基于 wx-enh 3.0.7 / Code44 继续开发的个人微信增强模块。当前版本为 **1.0.1 / Code2**，安装包和源码 namespace 均使用 **`dev.own`**，仅支持 ARM64 微信进程与 libxposed API102。
 
-本轮针对用户提供的 **微信 8.0.81 / versionCode 3220 / arm64-v8a** 完成静态逆向和对应源码适配。APK、构建与设备验证分开记录：**静态合同检查不等于所有功能已在真机运行通过**。本轮结果见 [验证记录](docs/OWN_100_VALIDATION.md) 和 [81 静态证据](docs/WECHAT_8081_STATIC_EVIDENCE.md)。
+1.0.1 参考 [Hchat-alt-entry](https://github.com/Hchat-dev/Hchat-alt-entry) 的跨版本工作方式：模块入口允许未知微信版本进入，每项功能按字符串特征、结构与调用关系独立定位，唯一合同匹配后安装；找不到或存在歧义时只跳过相关能力。不会承诺未来版本自动全部兼容。实际执行结果见 [1.0.1 验证记录](docs/OWN_101_VALIDATION.md)，来源和改造见 [跨版本设计](docs/OWN_101_CROSS_VERSION.md)。1.0.0 的 81 独立静态绑定和验收记录仍保留用于追溯。
 
 ## 版本适配
 
 | 微信 | 版本代码 | 状态 |
 |---|---:|---|
-| 8.0.81 | 3220 | 按真实 APK 建立独立绑定；真机、热更新及具体插件仍需验收 |
-| 8.0.80 | 3220 | 保留独立历史 profile；本轮设备未测 |
-| 8.0.78 | 3180 | 保留独立历史 profile；本轮设备未测 |
+| 8.0.81 | 3220 | 真实 APK 特征/调用链检查通过，保留已知绑定快速路径；未做真机验收 |
+| 8.0.80 | 3220 | 同组动态特征在真实 APK 中核对；未做本轮真机验收 |
+| 8.0.78 | 3180 | 同组动态特征在真实 APK 中核对；未做本轮真机验收 |
+| 其它/未来版本 | 不固定 | 允许加载入口并逐项发现；没有唯一目标的相关功能跳过，未取得对应 APK 或设备时不标记已兼容 |
 
-8.0.80 与 8.0.81 的 versionCode 相同，因此版本分派同时校验名称和代码；未知或错配版本失败关闭。仅接受 `com.tencent.mm` 主进程和精确的 `appbrand0`–`appbrand4` 进程，模块不会自动启用插件或执行微信操作。
+已知 profile 仍同时校验版本名称和 Code，避免把 80/81 的混淆类型混用；profile 未匹配不会再让整个模块退出。稳定入口、缓存描述符和每项方法仍分别校验，保留 `com.tencent.mm` 包名、主进程/精确 `appbrand0`–`appbrand4`、64 位和框架身份保护。模块不会为适配自动启用插件、发送消息或执行微信账号操作。
 
 本轮不用 DexClub；本地检查脚本读取 Manifest、DEX、参数、字段和调用链。目标微信 APK 保留在本机被忽略的 `WX/` 中，不提交到 GitHub。
 
@@ -52,7 +53,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.dev-tools\Invoke-OwnB
 ## 项目资料
 
 - [更新日志](CHANGELOG.md)
-- [1.0.0 验证记录](docs/OWN_100_VALIDATION.md)
+- [1.0.1 跨版本设计](docs/OWN_101_CROSS_VERSION.md)
+- [1.0.1 验证记录](docs/OWN_101_VALIDATION.md)
+- [1.0.0 历史验证记录](docs/OWN_100_VALIDATION.md)
 - [81 APK 静态证据](docs/WECHAT_8081_STATIC_EVIDENCE.md)
 - [旧插件兼容边界](docs/OWN_PLUGIN_COMPATIBILITY.md)
 - [脚本 API](docs/SCRIPT_PLUGIN_API.md)

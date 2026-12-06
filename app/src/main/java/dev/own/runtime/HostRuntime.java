@@ -56,8 +56,8 @@ public final class HostRuntime {
         final boolean appBrandProcess = OwnHostScope.isAppBrandProcess(host.processName);
         // Mars is only required by main-process media APIs, not by the AppBrand plugin bootstrap.
         if (!appBrandProcess) {
-            WeChatImageApi.installMarsCdnManagerHook(host.classLoader,
-                    message -> HLog.e("[Own:WechatApi] " + message));
+            isolate("Mars capture", () -> WeChatImageApi.installMarsCdnManagerHook(host.classLoader,
+                    message -> HLog.e("[Own:WechatApi] " + message)));
         }
         String applicationName = host.appInfo.className;
         Class<?> applicationType = Application.class;
@@ -76,7 +76,7 @@ public final class HostRuntime {
                     @Override protected void beforeHookedMethod(MethodHookParam param) {
                         Application app = (Application) param.thisObject;
                         if (!appBrandProcess && OwnModule.TARGET_PACKAGE.equals(app.getPackageName())) {
-                            CrashReportRuntime.prepare(app);
+                            isolate("Crash prepare", () -> CrashReportRuntime.prepare(app));
                         }
                     }
                     @Override protected void afterHookedMethod(MethodHookParam param) {
@@ -92,7 +92,7 @@ public final class HostRuntime {
                             }
                             return;
                         }
-                        CrashReportRuntime.install(app, HostRuntime.this.getClass().getClassLoader());
+                        isolate("Crash install", () -> CrashReportRuntime.install(app, HostRuntime.this.getClass().getClassLoader()));
                         new Thread(() -> initModule(app, host), "Own-Init").start();
                     }
                 }));
@@ -102,7 +102,7 @@ public final class HostRuntime {
         try {
             NativeLibraryLoader nativeLibraryLoader = new NativeLibraryLoader();
             nativeLibraryLoader.loadDexKit(hostContext, getClass().getClassLoader());
-            nativeLibraryLoader.loadSilkCodec(hostContext, getClass().getClassLoader());
+            isolate("Silk native", () -> nativeLibraryLoader.loadSilkCodec(hostContext, getClass().getClassLoader()));
             Context moduleContext = createModuleContext(hostContext);
             ConfigStore configStore = new ConfigStore(hostContext);
 
@@ -111,8 +111,8 @@ public final class HostRuntime {
                 ClassLoader hostClassLoader = resolveHostClassLoader(hostContext, host);
                 DexKitBridge dexKit = createDexKitBridge(apkPath);
                 DexFinder finder = new DexFinder(dexKit, hostClassLoader, hostContext);
-                WeChatImageApi.installMarsCdnManagerHook(finder.marsCdnManagerClass,
-                        message -> HLog.e("[Own:WechatApi] " + message));
+                isolate("Mars API", () -> WeChatImageApi.installMarsCdnManagerHook(finder.marsCdnManagerClass,
+                        message -> HLog.e("[Own:WechatApi] " + message)));
                 DexBridgeHolder dexBridgeHolder = new DexBridgeHolder(
                         dexKit, finder, hostClassLoader, apkPath);
                 featureContext = new FeatureContext(hostContext,
@@ -125,6 +125,11 @@ public final class HostRuntime {
         } catch (Throwable failure) {
             HLog.e(TAG + " 初始化失败", failure);
         }
+    }
+
+    private static void isolate(String stage, Runnable action) {
+        try { action.run(); }
+        catch (Throwable failure) { HLog.e(TAG + " 可选能力失败，继续初始化: " + stage, failure); }
     }
 
     private Context createModuleContext(Context hostContext) {

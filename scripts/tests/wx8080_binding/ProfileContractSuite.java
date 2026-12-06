@@ -229,7 +229,8 @@ public final class ProfileContractSuite {
             check(finder.snapshotLoads == 0, "null profile exits before snapshot load");
             check(KavaReflector.loadClassCalls == 0, "null profile causes no host class load");
             equal(0, finder.localSaves, "null profile causes no capability save");
-            check(!finder.hasLocalMessageApi(), "null profile has no local API");
+            check(!finder.hasLocalMessageApi(), "null profile has no local API before a graph is found");
+            check(finder.dynamicAttempts == 1, "unknown profile enters graph discovery boundary");
         }
     }
 
@@ -252,8 +253,8 @@ public final class ProfileContractSuite {
                 "module retains package target");
         check(source.contains("public static boolean isSupportedHostVersion(String versionName, long versionCode)"),
                 "module exposes host version gate");
-        check(source.contains("WeChatHostProfile.supports(versionName, versionCode)"),
-                "module delegates exact version/code match to profile");
+        check(source.contains("HostLoadPolicy.hasVersionIdentity(versionName, versionCode)"),
+                "module allows unknown version identities to enter capability discovery");
         check(!source.contains("TARGET_VERSION = \"8.0.80\""), "no 80-only version constant");
         check(!source.contains("TARGET_VERSION_CODE = 3220L"), "no 3220-only version constant");
     }
@@ -279,9 +280,9 @@ public final class ProfileContractSuite {
         check(WeChatHostProfile.forVersion("8.0.80", -1L) == null, "unknown version code rejected");
         check(OwnModuleGateHarness.isSupportedHostVersion("8.0.78", 3180L), "actual module gate accepts 78");
         check(OwnModuleGateHarness.isSupportedHostVersion("8.0.80", 3220L), "actual module gate accepts 80");
-        check(!OwnModuleGateHarness.isSupportedHostVersion("8.0.78", 3220L), "actual module gate rejects 78/code mismatch");
-        check(!OwnModuleGateHarness.isSupportedHostVersion("8.0.80", 3180L), "actual module gate rejects 80/code mismatch");
-        check(!OwnModuleGateHarness.isSupportedHostVersion("8.0.79", 3200L), "actual module gate rejects unknown");
+        check(OwnModuleGateHarness.isSupportedHostVersion("8.0.78", 3220L), "unrecognized pair enters discovery without a known profile");
+        check(OwnModuleGateHarness.isSupportedHostVersion("8.0.80", 3180L), "unrecognized pair is not assigned another profile");
+        check(OwnModuleGateHarness.isSupportedHostVersion("8.0.79", 3200L), "actual module gate accepts unknown identity");
         check(!OwnModuleGateHarness.isSupportedHostVersion(null, 3220L), "actual module gate rejects null");
 
         try (URLClassLoader loader78 = fixtureLoader(args[0]);

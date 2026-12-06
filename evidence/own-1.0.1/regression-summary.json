@@ -1,0 +1,71 @@
+{
+  "version": "1.0.1",
+  "versionCode": 2,
+  "referenceCommit": "b9863a7be030823f1d53ec0f1db69b07c4d74fec",
+  "integrationRunners": [
+    {
+      "script": "run_own_dynamic_core_tests.py",
+      "exitCode": 0
+    },
+    {
+      "script": "run_own_local_locator_tests.py",
+      "exitCode": 0
+    },
+    {
+      "script": "run_own_cache_isolation_tests.py",
+      "exitCode": 0
+    },
+    {
+      "script": "run_dynamic_feature_tests.py",
+      "exitCode": 0
+    },
+    {
+      "script": "verify_dynamic_feature_evidence.py",
+      "exitCode": 0
+    },
+    {
+      "script": "run_notice_fix_tests.py",
+      "exitCode": 0
+    },
+    {
+      "script": "verify_wx8081_contracts.py",
+      "exitCode": 0
+    },
+    {
+      "script": "run_yoo_namespace_tests.py",
+      "exitCode": 0
+    },
+    {
+      "script": "run_plugin_compatibility_tests.py",
+      "exitCode": 0
+    },
+    {
+      "script": "run_yoo_storage_tests.py",
+      "exitCode": 0
+    },
+    {
+      "script": "run_module_resource_context_tests.py",
+      "exitCode": 0
+    },
+    {
+      "script": "run_product_contract_tests.py",
+      "exitCode": 0
+    },
+    {
+      "script": "run_wx8080_binding_tests.py",
+      "exitCode": 0
+    }
+  ],
+  "resolverLifecycleAssertions": 13,
+  "dynamicCoreAssertions": 25,
+  "dynamicLocalLocatorAssertions": 15,
+  "dynamicFeatureJavaAssertions": 31,
+  "dynamicFeatureKotlinLocatorAssertions": 32,
+  "deviceValidation": false,
+  "staticApkVersions": [
+    "8.0.78/3180",
+    "8.0.80/3220",
+    "8.0.81/3220"
+  ],
+  "limitation": "Synthetic Android/DEX/cache boundaries and static APK evidence; no ART/Tinker/device/future version behavior proof"
+}

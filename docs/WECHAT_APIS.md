@@ -1,5 +1,7 @@
 # Own WeChat API
 
+> 1.0.1跨版本修订：未知微信不再整模块拒载，API逐项按特征发现；未匹配只令相关API不可用。localMessages优先已知合同，变化时使用已定位的完整原生服务/存储/字段图；正ID确认与原始row时间语义保持。新增DEX查询由共享串行lane执行，主线程只请求后台准备。当前来源与边界见 [跨版本设计](OWN_101_CROSS_VERSION.md) 和 [1.0.1验证](OWN_101_VALIDATION.md)。下文固定版本门是历史记录，不是当前加载策略。
+
 > 当前 Own 1.0.0 / Code1 使用 `dev.own` namespace 与新独立签名；新 API 导入为 `dev.own.hooks.api.*`，配置根为宿主 `Own/`、插件根为宿主媒体目录 `Own/脚本插件`。下文版本与旧命名记录保留来源语义；已知旧类名在受限兼容边界映射到 Own，不表示旧 namespace 是当前类定义。81 静态合同、实际构建与未验证范围以仓库 `docs/OWN_100_VALIDATION.md`、`docs/WECHAT_8081_CONTRACTS.md` 和 `docs/OWN_PLUGIN_COMPATIBILITY.md` 为准。当前产品不提供 Agent、市场或终端入口。
 
 

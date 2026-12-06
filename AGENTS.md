@@ -8,8 +8,8 @@
 - Own 基于已有项目 wx-enh 3.0.7 / Code44，基线提交为 `a3c416c589a6da665ef118b0bf2da4d9681b56bf`，在此独立继续开发。
 - 目标是微信 8.0.81。本轮真实 APK 已核验为 `8.0.81 / 3220 / arm64-v8a`，SHA-256 与静态绑定见 `docs/WECHAT_8081_STATIC_EVIDENCE.md`；静态检查、构建和真机结论必须分开记录，不能据静态成功宣称全部功能真机兼容。
 - 用户已明确要求新项目全面迁名：Own 1.0.0 / Code1，applicationId 与 namespace 均为 `dev.own`，自有 JNI 为 `libown_crash.so` / `Java_dev_own_crash_NativeCrashBridge_nativeInstall`。旧 `h.Hchat`、`dev.wxenh`、`dev.yoo` 仅在受限插件兼容、数据迁移和历史证据边界保留；第三方 ABI 与版权不改。
-- 仅支持 `arm64-v8a` 与 64 位微信进程。保留现有版本保护，不能只添加版本号或解除保护就宣称适配完成。
-- 当前为独立仓库，`origin` 为 `https://github.com/YooShare/Own.git`，主分支 `main`。首次上传和 Own 1.0.0 新签名打包已由用户明确授权；实际构建和验收见 `docs/OWN_100_VALIDATION.md`，不要把基线历史结果当成本轮验证。
+- 仅支持 `arm64-v8a` 与 64 位微信进程。用户已明确要求1.0.1/Code2跨版本加载：启动只校验微信身份/进程/框架与有效元数据，已知profile只作校验后的快速路径；未知版本逐功能按特征和结构发现，没有唯一合同的项独立关闭。不能把“可加载”或去掉版本门当成全部兼容证明。
+- 当前为独立仓库，`origin` 为 `https://github.com/YooShare/Own.git`，主分支 `main`。1.0.0已独立签名发布；用户明确要求1.0.1/Code2更新、打包及GitHub同步，使用同一Own证书，实际结果见 `docs/OWN_101_VALIDATION.md`。不要把基线或旧版本历史结果当成本轮验证。
 
 ## 三条开发原则
 

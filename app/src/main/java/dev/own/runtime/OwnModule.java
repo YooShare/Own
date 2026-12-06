@@ -20,7 +20,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class OwnModule extends XposedModule {
     public static final String TARGET_PACKAGE = "com.tencent.mm";
     public static boolean isSupportedHostVersion(String versionName, long versionCode) {
-        return dev.own.compat.WeChatHostProfile.supports(versionName, versionCode);
+        // Kept as a public integration alias. Known profiles are optional fast paths;
+        // a new name/code may load, with each feature validating its own targets.
+        return dev.own.compat.HostLoadPolicy.hasVersionIdentity(versionName, versionCode);
     }
     private final AtomicBoolean packageReady = new AtomicBoolean();
     private final AtomicBoolean versionChecked = new AtomicBoolean();

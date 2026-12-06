@@ -2,9 +2,8 @@ package dev.own.feature.scan
 
 
 import dev.own.hooks.items.fakescancamera.FakeScanCameraSettings
-import android.app.Activity
 import dev.own.compat.xposed.XC_MethodHook
-import dev.own.dexkit.DexMethodCache
+import dev.own.dexkit.HostFeatureLocator
 import dev.own.event.Events
 import dev.own.hooks.core.BaseFeature
 import dev.own.hooks.core.DexInstallScheduler
@@ -12,10 +11,7 @@ import dev.own.hooks.core.FeatureContext
 import dev.own.hooks.core.HookRegistry
 import dev.own.preferences.OwnStorage
 import dev.own.utils.HLog
-import org.luckypray.dexkit.query.FindMethod
-import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 
 class FakeScanCameraFeature : BaseFeature() {
     private var hooker: FakeScanCameraHooker? = null
@@ -53,7 +49,6 @@ private class FakeScanCameraHooker(
     private val context: FeatureContext
 ) {
     private val prefs = OwnStorage.preferences(context.hostContext(), FakeScanCameraSettings.PREFS_NAME)
-    private val methodPrefs = DexMethodCache.prefs(context.hostContext(), "Own_fake_scan_camera_method_cache")
 
     @Volatile
     private var qbarStringHandlerInstalled = false
@@ -64,12 +59,12 @@ private class FakeScanCameraHooker(
         var installedAny = false
         locateQBarStringHandlerMethods(allowDexSearch).forEach { method ->
             try {
-                HookRegistry.get().hook(method, object : XC_MethodHook() {
+                checkNotNull(HookRegistry.get().hook(method, object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!isEnabled()) return
                         dev.own.scan.ScanSourcePolicy.patch(param.args)
                     }
-                })
+                })) { "QBar Hook没有返回句柄" }
                 qbarStringHandlerInstalled = true
                 installedAny = true
             } catch (e: Throwable) {
@@ -80,73 +75,8 @@ private class FakeScanCameraHooker(
     }
 
     private fun locateQBarStringHandlerMethods(allowDexSearch: Boolean): List<Method> {
-        val profile = context.dexFinder().hostProfile ?: return emptyList()
-        if (profile.qbarHandlerClassName.isBlank() || profile.qbarCallbackClassName.isBlank() ||
-            profile.qbarResultClassName.isBlank()) return emptyList()
-        val methodCacheKey = methodCacheKey()
-        DexMethodCache.loadList(methodPrefs, methodCacheKey, context.hostClassLoader(), CACHE_QBAR_STRING_HANDLER_METHODS)
-            .filter { isQBarStringHandlerMethod(it) }
-            .takeIf { it.isNotEmpty() }
-            ?.let { return it }
         if (!allowDexSearch) return emptyList()
-        val methods = findMethodsByExactStrings("MicroMsg.QBarStringHandler", "key_offline_scan_show_tips")
-            .filter { isQBarStringHandlerMethod(it) }
-            .distinctBy { it.toGenericString() }
-        if (methods.isNotEmpty()) {
-            DexMethodCache.saveList(methodPrefs, methodCacheKey, CACHE_QBAR_STRING_HANDLER_METHODS, methods)
-        } else {
-            DexMethodCache.clear(methodPrefs, methodCacheKey, CACHE_QBAR_STRING_HANDLER_METHODS)
-        }
-        return methods
-    }
-
-    private fun methodCacheKey(): String {
-        return DexMethodCache.runtimeKey(context.hostContext(), context.hostClassLoader())
-            .takeIf { it.isNotBlank() }
-            ?.let { "$it|$CACHE_SCHEMA" }
-            .orEmpty()
-    }
-
-    private fun findMethodsByExactStrings(vararg strings: String): List<Method> {
-        return runCatching {
-            context.dexKitBridge().findMethod(
-                FindMethod().apply {
-                    matcher(
-                        MethodMatcher().apply {
-                            usingEqStrings(*strings)
-                        }
-                    )
-                }
-            ).mapNotNull { it.getMethodInstance(context.hostClassLoader()) }
-        }.getOrElse {
-            HLog.e("$TAG 精确定位 QBarStringHandler 失败(${strings.joinToString()}): ${it.message}", it)
-            emptyList()
-        }
-    }
-
-    private fun isQBarStringHandlerMethod(method: Method): Boolean {
-        val types = method.parameterTypes
-        val profile = context.dexFinder().hostProfile ?: return false
-        // Check this version's complete native contract, including cache restoration.
-        return method.declaringClass.name == profile.qbarHandlerClassName &&
-            !Modifier.isStatic(method.modifiers) && !Modifier.isAbstract(method.modifiers) &&
-            method.name == "g" && method.returnType == java.lang.Void.TYPE && types.size == 16 &&
-            types[0] == Activity::class.java &&
-            types[1] == String::class.java &&
-            types[2] == Int::class.javaPrimitiveType &&
-            types[3] == Int::class.javaPrimitiveType &&
-            types[4] == Int::class.javaPrimitiveType &&
-            types[5] == String::class.java &&
-            types[6] == Int::class.javaPrimitiveType &&
-            types[7] == Int::class.javaPrimitiveType &&
-            types[8].name == profile.qbarCallbackClassName &&
-            types[9].name == "com.tencent.mm.plugin.scanner.view.s" &&
-            types[10] == android.os.Bundle::class.java &&
-            types[11] == Boolean::class.javaPrimitiveType &&
-            types[12] == Int::class.javaPrimitiveType &&
-            types[13] == Boolean::class.javaPrimitiveType &&
-            types[14].name == "com.tencent.qbar.ScanIdentifyReportInfo" &&
-            types[15].name == profile.qbarResultClassName
+        return listOfNotNull(HostFeatureLocator.qbar(context))
     }
 
     private fun isEnabled(): Boolean {
@@ -155,7 +85,5 @@ private class FakeScanCameraHooker(
 
     companion object {
         private const val TAG = "[Own:ScanCamera]"
-        private const val CACHE_SCHEMA = "own_qbar16_source_contract_v3"
-        private const val CACHE_QBAR_STRING_HANDLER_METHODS = "qbar_string_handler_methods"
     }
 }

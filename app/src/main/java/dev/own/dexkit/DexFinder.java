@@ -42,13 +42,20 @@ public class DexFinder {
     private static final String CACHE_COMPLETE = "cache.complete";
     private static final String CACHE_KEY = "cache.key";
     private static final String CACHE_SNAPSHOT_VERSION_KEY = "cache.snapshot.version";
-    private static final String CACHE_SNAPSHOT_VERSION = "2";
+    private static final String CACHE_SNAPSHOT_VERSION = "3-capability-isolation";
     private static final String XML_APPMSG_LOCATOR_VERSION_KEY = "xml.appmsg.locator.version";
     private static final String XML_APPMSG_LOCATOR_FOUND_KEY = "xml.appmsg.locator.found";
     private static final String XML_APPMSG_LOCATOR_VERSION = "2";
     private static final String LOCAL_MESSAGE_LOCATOR_VERSION_KEY = "local.message.locator.version";
     public final dev.own.compat.WeChatHostProfile hostProfile;
     private boolean localMessageLocatorResolved;
+    private boolean knownLocalAttempted;
+    private final DynamicLocalMessageLocator dynamicLocalLocator;
+    public volatile dev.own.compat.LocalMessageBinding dynamicLocalMessageBinding;
+    private final java.util.concurrent.atomic.AtomicBoolean dynamicLocalScheduled = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.Set<String> attemptedResolvers = new java.util.HashSet<>();
+    private final java.util.Set<String> failedResolvers = new java.util.HashSet<>();
+    private final ThreadLocal<String> activeResolver = new ThreadLocal<>();
     private static final String SEND_TEXT_LOCATOR_VERSION_KEY = "send.text.locator.version";
     private static final String SEND_TEXT_LOCATOR_VERSION = "1";
     private static final String CACHE_SEND_TEXT_LOCATOR_RESOLVED = "locator.send.text.resolved";
@@ -295,71 +302,132 @@ public class DexFinder {
         dev.own.hooks.api.model.WeChatVersionInfo version =
                 new WeChatVersionApi(hostContext, classLoader, null).current();
         this.hostProfile = dev.own.compat.WeChatHostProfile.forVersion(version.versionName, version.versionCode);
+        this.dynamicLocalLocator = new DynamicLocalMessageLocator(dexKit, classLoader,
+                hostContext == null ? null : OwnStorage.preferences(hostContext, "Own_local_message_graph"), runtimeCacheKey);
     }
 
     public synchronized void resolveAll() {
-        if (resolvedAll) {
-            return;
-        }
-        receiveUnionLocatorResolved = false;
-        openUnionLocatorResolved = false;
-        networkQueueLocatorResolved = false;
-        if (loadCache()) {
-            repairCachedXmlAppMsgApi();
-            resolvedAll = true;
-            resolveDatabaseWrapperApi();
-            if (!isSendTextLocatorCacheCurrent()) {
-                resolveSendTextMsg();
-                saveCache();
-            }
-            return;
-        }
+        if (resolvedAll) return;
+        if (!cacheLoadAttempted) loadCache();
         cacheDescriptorInvalid = false;
-        resolveAddMsgClasses();
-        resolveReceiveLuckyMoney();
-        resolveOpenLuckyMoney();
-        resolveNetworkQueue();
-        resolveServiceManagerApi();
-        resolveSendTextMsg();
-        resolveGetContactServiceApi();
-        resolveSendImageApi();
-        resolveImageCdnDownloadApi();
-        resolveSendFileApi();
-        resolveSendXmlApi();
-        resolveGroupSolitaireApi();
-        resolveLocalMessageApi();
-        resolveSendVideoTaskApi();
-        resolveVideoPathApi();
-        resolveVideoInfoApi();
-        resolveSendVoiceApi();
-        resolveSendEmojiApi();
-        resolveFavoriteApi();
-        resolveTransferOperationApi();
-        resolveTransferQueryApi();
-        resolveVerifyUserApi();
-        resolveContactCardApi();
-        resolvePatMessageApi();
-        resolveDatabaseApi();
-        resolveConversationDeleteApi();
-        resolveMessageClearApi();
-        resolveConversationMuteApi();
-        resolveGroupMemberDisplayName();
-        resolveAddChatroomMemberApi();
-        resolveInviteChatroomMemberApi();
-        resolveDelChatroomMemberApi();
-        resolveRevokeMsgApi();
-        resolveUploadDeviceStepApi();
-        resolveContactLabelNetworkApi();
-        resolveSnsUploadApi();
-        resolveChatPageApi();
-        resolveScriptSendHookApi();
-        resolveWishWxHb();
-        resolvePacketCompatClasses();
-        resolveProtobufPacketApi();
-        resolveEcsGiftApi();
-        logMissingCritical();
+        runResolver("resolveAddMsgClasses", this::resolveAddMsgClasses);
+        runResolver("resolveReceiveLuckyMoney", this::resolveReceiveLuckyMoney);
+        runResolver("resolveOpenLuckyMoney", this::resolveOpenLuckyMoney);
+        runResolver("resolveNetworkQueue", this::resolveNetworkQueue);
+        runResolver("resolveServiceManagerApi", this::resolveServiceManagerApi);
+        runResolver("resolveSendTextMsg", this::resolveSendTextMsg);
+        runResolver("resolveGetContactServiceApi", this::resolveGetContactServiceApi);
+        runResolver("resolveSendImageApi", this::resolveSendImageApi);
+        runResolver("resolveImageCdnDownloadApi", this::resolveImageCdnDownloadApi);
+        runResolver("resolveSendFileApi", this::resolveSendFileApi);
+        runResolver("resolveSendXmlApi", this::resolveSendXmlApi);
+        runResolver("resolveGroupSolitaireApi", this::resolveGroupSolitaireApi);
+        runResolver("resolveLocalMessageApi", this::resolveLocalMessageApi);
+        runResolver("resolveSendVideoTaskApi", this::resolveSendVideoTaskApi);
+        runResolver("resolveVideoPathApi", this::resolveVideoPathApi);
+        runResolver("resolveVideoInfoApi", this::resolveVideoInfoApi);
+        runResolver("resolveSendVoiceApi", this::resolveSendVoiceApi);
+        runResolver("resolveSendEmojiApi", this::resolveSendEmojiApi);
+        runResolver("resolveFavoriteApi", this::resolveFavoriteApi);
+        runResolver("resolveTransferOperationApi", this::resolveTransferOperationApi);
+        runResolver("resolveTransferQueryApi", this::resolveTransferQueryApi);
+        runResolver("resolveVerifyUserApi", this::resolveVerifyUserApi);
+        runResolver("resolveContactCardApi", this::resolveContactCardApi);
+        runResolver("resolvePatMessageApi", this::resolvePatMessageApi);
+        runResolver("resolveDatabaseApi", this::resolveDatabaseApi);
+        runResolver("resolveConversationDeleteApi", this::resolveConversationDeleteApi);
+        runResolver("resolveMessageClearApi", this::resolveMessageClearApi);
+        runResolver("resolveConversationMuteApi", this::resolveConversationMuteApi);
+        runResolver("resolveGroupMemberDisplayName", this::resolveGroupMemberDisplayName);
+        runResolver("resolveAddChatroomMemberApi", this::resolveAddChatroomMemberApi);
+        runResolver("resolveInviteChatroomMemberApi", this::resolveInviteChatroomMemberApi);
+        runResolver("resolveDelChatroomMemberApi", this::resolveDelChatroomMemberApi);
+        runResolver("resolveRevokeMsgApi", this::resolveRevokeMsgApi);
+        runResolver("resolveUploadDeviceStepApi", this::resolveUploadDeviceStepApi);
+        runResolver("resolveContactLabelNetworkApi", this::resolveContactLabelNetworkApi);
+        runResolver("resolveSnsUploadApi", this::resolveSnsUploadApi);
+        runResolver("resolveChatPageApi", this::resolveChatPageApi);
+        runResolver("resolveScriptSendHookApi", this::resolveScriptSendHookApi);
+        runResolver("resolveWishWxHb", this::resolveWishWxHb);
+        runResolver("resolvePacketCompatClasses", this::resolvePacketCompatClasses);
+        runResolver("resolveProtobufPacketApi", this::resolveProtobufPacketApi);
+        runResolver("resolveEcsGiftApi", this::resolveEcsGiftApi);
+        runResolver("logMissingCritical", this::logMissingCritical);
         saveCache();
+        // A settled traversal permits dependants to proceed; individual readiness
+        // predicates and scheduler success remain authoritative for installation.
         resolvedAll = true;
+    }
+
+    private synchronized boolean runResolver(String name, Runnable resolver) {
+        failedResolvers.remove(name);
+        String previous = activeResolver.get();
+        activeResolver.set(name);
+        try {
+            resolver.run();
+            return !failedResolvers.contains(name);
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            recordResolverFailure(name, cancelled);
+            throw cancelled;
+        } catch (Throwable failure) {
+            recordResolverFailure(name, failure);
+            dev.own.utils.HLog.e(TAG + " 单项定位失败，继续其余能力: " + name, failure);
+            return false;
+        } finally {
+            if (previous == null) activeResolver.remove(); else activeResolver.set(previous);
+            if (failedResolvers.contains(name)) attemptedResolvers.remove(name);
+        }
+    }
+
+    private synchronized void recordResolverFailure(String name, Throwable failure) {
+        failedResolvers.add(name);
+        attemptedResolvers.remove(name);
+        String active = activeResolver.get();
+        if (active != null) {
+            failedResolvers.add(active);
+            attemptedResolvers.remove(active);
+        }
+        if (failure instanceof java.util.concurrent.CancellationException) {
+            throw (java.util.concurrent.CancellationException) failure;
+        }
+    }
+
+    public synchronized boolean hasResolverFailure(String name) {
+        return failedResolvers.contains(name);
+    }
+
+    private void recordActiveResolverFailure(Throwable failure) {
+        String active = activeResolver.get();
+        if (active != null) recordResolverFailure(active, failure);
+    }
+
+    private synchronized boolean skipCapability(String name, java.util.function.BooleanSupplier ready, Runnable resolver) {
+        if (!cacheLoadAttempted) ensureSnapshotLoaded();
+        try { if (ready.getAsBoolean()) return true; }
+        catch (Throwable invalid) { dev.own.utils.HLog.e(TAG + " 缓存结构校验失败: " + name, invalid); }
+        if (attemptedResolvers.contains(name)) return true;
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            dev.own.hooks.core.DexInstallScheduler.scheduleTask("capability:" + name, name,
+                    dev.own.hooks.core.DexInstallScheduler.Stage.BRIDGE, 0, () -> {
+                        if (!runResolver(name, resolver)) return false;
+                        saveCache();
+                        boolean found;
+                        try { found = ready.getAsBoolean(); }
+                        catch (Throwable invalid) {
+                            recordResolverFailure(name, invalid);
+                            dev.own.utils.HLog.e(TAG + " 定位结果校验失败: " + name, invalid);
+                            return false;
+                        }
+                        if (!found) dev.own.hooks.core.DexInstallScheduler.markNoMatch("capability:" + name);
+                        return found;
+                    });
+            return true;
+        }
+        // A missing/ambiguous capability is scanned once for this finder/loader.
+        // It never poisons successful siblings or causes a UI callback to rescan.
+        failedResolvers.remove(name);
+        attemptedResolvers.add(name);
+        return false;
     }
 
     public synchronized boolean isResolvedAll() {
@@ -411,6 +479,7 @@ public class DexFinder {
 
     // ============ AddMsg ============
     private void resolveAddMsgClasses() {
+        if (skipCapability("resolveAddMsgClasses", () -> !addMsgClasses.isEmpty(), this::resolveAddMsgClasses)) return;
         try {
             // 策略1: 搜索 "dkAddMsg" (OR 搜索，不同时要求两个字符串)
             List<MethodData> methods1 = dexKit.findMethod(
@@ -425,12 +494,15 @@ public class DexFinder {
             }
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveAddMsg 失败: " + e.getMessage(), e);
         }
     }
 
     // ============ 收红包 ============
     private void resolveReceiveLuckyMoney() {
+        if (skipCapability("resolveReceiveLuckyMoney", () -> receiveCtor != null && receiveUnionLocatorResolved,
+                this::resolveReceiveLuckyMoney)) return;
         try {
             // 策略1: 用真实的 CGI URL 字符串定位
             List<ClassData> classes = dexKit.findClass(
@@ -467,6 +539,7 @@ public class DexFinder {
             resolveReceiveLuckyMoneyUnion();
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveReceive 失败: " + e.getMessage(), e);
         }
     }
@@ -492,6 +565,7 @@ public class DexFinder {
                     && unionReceiveCtor != null;
             return receiveUnionLocatorResolved;
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveReceiveUnion 失败: " + e.getMessage(), e);
             return false;
         }
@@ -499,6 +573,8 @@ public class DexFinder {
 
     // ============ 拆红包 ============
     private void resolveOpenLuckyMoney() {
+        if (skipCapability("resolveOpenLuckyMoney", () -> (openCtor10 != null || openCtor9 != null || openCtor8 != null)
+                && openUnionLocatorResolved, this::resolveOpenLuckyMoney)) return;
         try {
             // 策略1: 用真实的 CGI URL 字符串定位
             List<ClassData> classes = dexKit.findClass(
@@ -543,6 +619,7 @@ public class DexFinder {
             resolveOpenLuckyMoneyUnion();
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveOpen 失败: " + e.getMessage(), e);
         }
     }
@@ -571,6 +648,7 @@ public class DexFinder {
                     && (unionOpenCtor10 != null || unionOpenCtor9 != null);
             return openUnionLocatorResolved;
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveOpenUnion 失败: " + e.getMessage(), e);
             return false;
         }
@@ -578,6 +656,8 @@ public class DexFinder {
 
     // ============ 网络队列 ============
     private void resolveNetworkQueue() {
+        if (skipCapability("resolveNetworkQueue", () -> networkQueueLocatorResolved && netQueueClass != null,
+                this::resolveNetworkQueue)) return;
         netQueueClass = null;
         netQueueCandidateClasses.clear();
         networkQueueLocatorResolved = false;
@@ -628,6 +708,7 @@ public class DexFinder {
                     && hasQueueSendMethodForRequests(netQueueClass);
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveQueue 失败: " + e.getMessage(), e);
         }
     }
@@ -662,13 +743,14 @@ public class DexFinder {
             }
             wishLocatorResolved = true;
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveWish 失败: " + e.getMessage(), e);
         }
     }
 
     // ============ 文本消息发送 ============
     public void resolveServiceManagerApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveServiceManagerApi", () -> isServiceGetterMethod(serviceGetterMethod), this::resolveServiceManagerApi)) return;
         try {
             if (isServiceGetterMethod(serviceGetterMethod)) return;
             List<MethodData> methods = dexKit.findMethod(
@@ -683,6 +765,7 @@ public class DexFinder {
                 } catch (Throwable ignored) {}
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveServiceManagerApi 失败: " + e.getMessage(), e);
         }
     }
@@ -725,6 +808,7 @@ public class DexFinder {
             }
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveSendText 失败: " + e.getMessage(), e);
         }
     }
@@ -766,7 +850,7 @@ public class DexFinder {
     }
 
     public void resolveGetContactServiceApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveGetContactServiceApi", () -> !getContactAddMethods.isEmpty() && !getContactServiceGetters.isEmpty(), this::resolveGetContactServiceApi)) return;
         try {
             if (getContactAddMethods.isEmpty()) {
                 collectGetContactAddMethods("dkverify add Contact");
@@ -776,6 +860,7 @@ public class DexFinder {
                 collectGetContactServiceGetters();
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveGetContactServiceApi 失败: " + e.getMessage(), e);
         }
     }
@@ -830,7 +915,7 @@ public class DexFinder {
 
     // ============ 图片消息发送 ============
     public void resolveSendImageApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveSendImageApi", () -> isSendImageAppInfoMethod(sendImageMethod) && isSendImageAsyncAppInfoApiReady(), this::resolveSendImageApi)) return;
         try {
             if (isSendImageAppInfoMethod(sendImageMethod)) {
                 resolveSendImageAsyncAppInfoApi();
@@ -864,12 +949,13 @@ public class DexFinder {
             resolveSendImageAsyncAppInfoApi();
             resolveImageBestPathApi();
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveSendImageApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveImageCdnDownloadApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveImageCdnDownloadApi", () -> isMarsCdnReady() && isImageCdnTaskClass(imageCdnTaskClass) && isPreferredImageCdnSubmitMethod(imageCdnSubmitMethod), this::resolveImageCdnDownloadApi)) return;
         try {
             resolveMarsCdnDownloadApi();
             if (isImageCdnTaskClass(imageCdnTaskClass)
@@ -990,6 +1076,7 @@ public class DexFinder {
             }
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveImageCdnDownloadApi 失败: " + e.getMessage(), e);
         }
     }
@@ -1061,6 +1148,7 @@ public class DexFinder {
                 }
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveMarsCdnDownloadApi 失败: " + e.getMessage(), e);
         }
     }
@@ -1136,6 +1224,7 @@ public class DexFinder {
                 }
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveImageBestPathApi 失败: " + e.getMessage(), e);
         }
     }
@@ -1170,6 +1259,7 @@ public class DexFinder {
                 sendImageAsyncSubmitMethod = findSendImageAsyncSubmitMethod();
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveSendImageAsyncAppInfoApi 失败: " + e.getMessage(), e);
         }
     }
@@ -1239,7 +1329,7 @@ public class DexFinder {
     }
 
     public void resolveSendFileApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveSendFileApi", () -> isSendFileAppMsgMethod(sendFileMethod) && sendFileAttachDirMethod != null && sendFileAttachPathMethod != null, this::resolveSendFileApi)) return;
         try {
             if (isSendFileAppMsgMethod(sendFileMethod)) {
                 if (sendFileAttachDirMethod == null || sendFileAttachPathMethod == null) {
@@ -1269,6 +1359,7 @@ public class DexFinder {
             }
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveSendFileApi 失败: " + e.getMessage(), e);
         }
     }
@@ -1336,6 +1427,7 @@ public class DexFinder {
 
             sendXmlAppMsgResolutionAttempted = true;
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveSendXmlApi 失败: " + e.getMessage(), e);
         }
     }
@@ -1373,6 +1465,7 @@ public class DexFinder {
             msgDescLocatorResolved = true;
             saveCache();
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveMsgDescTextApi 失败: " + e.getMessage(), e);
         }
     }
@@ -1435,7 +1528,7 @@ public class DexFinder {
     }
 
     public void resolveSendVideoApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveSendVideoApi", () -> sendVideoMethod != null, this::resolveSendVideoApi)) return;
         try {
             if (sendVideoMethod != null) return;
 
@@ -1452,24 +1545,26 @@ public class DexFinder {
             }
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveSendVideoApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveSendVideoTaskApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveSendVideoTaskApi", () -> sendVideoTaskClass != null, this::resolveSendVideoTaskApi)) return;
         try {
             if (sendVideoTaskClass != null) return;
             sendVideoTaskClass = findFirstClassByStrings(
                     "MicroMsg.MsgRetransmitUI",
                     "CopyVideoTask ori[%s] status[%d] new[%s]");
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveSendVideoTaskApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveVideoPathApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveVideoPathApi", () -> isVideoPathMethod(videoPathMethod), this::resolveVideoPathApi)) return;
         try {
             if (!isVideoPathMethod(videoPathMethod)) {
                 videoPathMethod = null;
@@ -1503,6 +1598,7 @@ public class DexFinder {
                 videoPathOwnerGetterMethod = null;
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveVideoPathApi 失败: " + e.getMessage(), e);
         }
     }
@@ -1542,7 +1638,7 @@ public class DexFinder {
     }
 
     public void resolveVideoInfoApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveVideoInfoApi", () -> isVideoInfoByFileNameMethod(videoInfoByFileNameMethod, videoInfoClass), this::resolveVideoInfoApi)) return;
         try {
             if (isVideoInfoByFileNameMethod(videoInfoByFileNameMethod, videoInfoClass)) return;
             videoInfoByFileNameMethod = null;
@@ -1570,6 +1666,7 @@ public class DexFinder {
                 videoInfoByFileNameMethod = candidates.get(0);
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveVideoInfoApi 失败: " + e.getMessage(), e);
         }
     }
@@ -1595,7 +1692,7 @@ public class DexFinder {
     }
 
     public void resolveSendVoiceApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveSendVoiceApi", () -> voiceStartRecordMethod != null && voiceFullPathMethod != null && voiceUploadClass != null, this::resolveSendVoiceApi)) return;
         try {
             if (voiceStartRecordMethod == null) {
                 List<MethodData> methods = dexKit.findMethod(
@@ -1676,6 +1773,7 @@ public class DexFinder {
             resolveVoicePlaybackApi();
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveSendVoiceApi 失败: " + e.getMessage(), e);
         }
     }
@@ -1798,7 +1896,7 @@ public class DexFinder {
     }
 
     public void resolveSendEmojiApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveSendEmojiApi", () -> emojiSendMethod != null && emojiGetByMd5Method != null, this::resolveSendEmojiApi)) return;
         try {
             if (emojiSendMethod == null) {
                 List<MethodData> methods = dexKit.findMethod(
@@ -1931,17 +2029,19 @@ public class DexFinder {
             }
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveSendEmojiApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveFavoriteApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveFavoriteApi", () -> favoriteSendMethod != null && favoriteGetMethod != null && favoriteListMethod != null, this::resolveFavoriteApi)) return;
         try {
             resolveFavoriteItemApi();
             resolveFavoriteListApi();
             resolveFavoriteSendApi();
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveFavoriteApi 失败: " + e.getMessage(), e);
         }
     }
@@ -2018,6 +2118,7 @@ public class DexFinder {
                 return;
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveFavoriteListApi 失败: " + e.getMessage(), e);
         }
     }
@@ -2145,6 +2246,7 @@ public class DexFinder {
                 if (favoriteItemConvertFromCursorMethod != null) return;
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveFavoriteItemApi 失败: " + e.getMessage(), e);
         }
     }
@@ -2170,6 +2272,7 @@ public class DexFinder {
                 return;
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveFavoriteSendApi 失败: " + e.getMessage(), e);
         }
     }
@@ -2255,7 +2358,7 @@ public class DexFinder {
     }
 
     public void resolveTransferOperationApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveTransferOperationApi", () -> hasTransferOperationApi(), this::resolveTransferOperationApi)) return;
         try {
             if (isTransferOperationClass(transferOperationClass)) return;
 
@@ -2294,12 +2397,13 @@ public class DexFinder {
             }
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveTransferOperationApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveTransferQueryApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveTransferQueryApi", () -> hasTransferQueryApi(), this::resolveTransferQueryApi)) return;
         try {
             if (isTransferQueryClass(transferQueryClass)
                     && isTransferQueryResponseMethod(transferQueryResponseMethod, transferQueryClass)) return;
@@ -2318,12 +2422,13 @@ public class DexFinder {
                 } catch (Throwable ignored) {}
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveTransferQueryApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveVerifyUserApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveVerifyUserApi", () -> hasVerifyUserApi(), this::resolveVerifyUserApi)) return;
         try {
             if (isVerifyUserClass(verifyUserClass)) return;
 
@@ -2353,12 +2458,13 @@ public class DexFinder {
             }
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveVerifyUserApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveContactCardApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveContactCardApi", () -> isContactCardXmlMethod(contactCardXmlMethod), this::resolveContactCardApi)) return;
         try {
             if (isContactCardXmlMethod(contactCardXmlMethod)) return;
 
@@ -2386,12 +2492,13 @@ public class DexFinder {
             }
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveContactCardApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolvePatMessageApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolvePatMessageApi", () -> sendPatSceneCtor != null, this::resolvePatMessageApi)) return;
         try {
             if (!isPatDisplayTemplateMethod(patDisplayTemplateMethod)) {
                 List<MethodData> methods = dexKit.findMethod(
@@ -2409,6 +2516,7 @@ public class DexFinder {
             }
             resolvePatSendApi();
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolvePatMessageApi 失败: " + e.getMessage(), e);
         }
     }
@@ -2481,6 +2589,7 @@ public class DexFinder {
                 break;
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolvePatExtensionApi 失败: " + e.getMessage(), e);
         }
     }
@@ -2552,33 +2661,51 @@ public class DexFinder {
                 break;
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveSendPatSceneApi 失败: " + e.getMessage(), e);
         }
     }
 
     // ============ 数据库/联系人公共 API ============
-    /** Bounded reflection repair; a globally complete snapshot may still lack its wrapper. */
+    /** Positive profile hint first; an unknown or changed owner uses a unique anchor + structure match. */
     public synchronized void resolveDatabaseWrapperApi() {
         if (dev.own.compat.DatabaseWrapperContract.accepts(sqliteDbWrapperClass, hostProfile)) return;
+        if (sqliteDbWrapperClass != null && cachePrefs != null
+                && "sqlite-anchor-v1".equals(cachePrefs.getString("sqlite.wrapper.schema", ""))
+                && dev.own.compat.DatabaseWrapperContract.acceptsShape(sqliteDbWrapperClass)) return;
         String name = dev.own.compat.DatabaseWrapperContract.className(hostProfile);
-        if (name == null) return;
-        Class<?> resolved = KavaReflector.loadClass(name, classLoader);
+        Class<?> resolved = name == null ? null : KavaReflector.loadClass(name, classLoader);
         if (!dev.own.compat.DatabaseWrapperContract.accepts(resolved, hostProfile)) {
-            dev.own.utils.HLog.e(TAG + " 数据库wrapper签名不可用: " + name);
-            return;
+            if (skipCapability("resolveDatabaseWrapperApi", () -> sqliteDbWrapperClass != null
+                    && dev.own.compat.DatabaseWrapperContract.acceptsShape(sqliteDbWrapperClass)
+                    && cachePrefs != null
+                    && "sqlite-anchor-v1".equals(cachePrefs.getString("sqlite.wrapper.schema", "")),
+                    this::resolveDatabaseWrapperApi)) return;
+            List<Class<?>> candidates = new ArrayList<>();
+            for (ClassData data : dexKit.findClass(mkClassUsingStrings("MicroMsg.SqliteDB", "sql is null "))) {
+                Class<?> type = KavaReflector.loadClass(data.getName(), classLoader);
+                if (dev.own.compat.DatabaseWrapperContract.acceptsShape(type) && !candidates.contains(type)) candidates.add(type);
+            }
+            if (candidates.size() != 1) {
+                sqliteDbWrapperClass = null;
+                dev.own.utils.HLog.e(TAG + " 数据库wrapper特征未唯一匹配，跳过数据库能力: " + candidates.size());
+                return;
+            }
+            resolved = candidates.get(0);
         }
         sqliteDbWrapperClass = resolved;
         if (cachePrefs != null) {
             SharedPreferences.Editor editor = cachePrefs.edit();
             putClass(editor, "sqliteDbWrapperClass", resolved);
-            editor.apply();
+            editor.putString("sqlite.wrapper.schema", "sqlite-anchor-v1").apply();
         }
     }
 
     public void resolveDatabaseApi() {
         boolean snapshotLoaded = ensureSnapshotLoaded();
         resolveDatabaseWrapperApi();
-        if (snapshotLoaded) return;
+        if (skipCapability("resolveDatabaseApi", () -> coreStorageGetter != null && sqliteDbWrapperClass != null
+                && configStorageClass != null, this::resolveDatabaseApi)) return;
         try {
             if (coreStorageGetter != null && sqliteDbWrapperClass != null && configStorageClass != null) return;
 
@@ -2610,18 +2737,17 @@ public class DexFinder {
                     "MicroMsg.ConfigStorage",
                     "shouldProcessEvent db is close :%s");
 
-            if (hostProfile == null) {
-                sqliteDbWrapperClass = findFirstClassByStrings(
-                        "MicroMsg.SqliteDB", "sql is null ");
-            }
+            // resolveDatabaseWrapperApi independently validates a unique wrapper;
+            // never replace it with the first same-string class on unknown versions.
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveDatabaseApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveConversationDeleteApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveConversationDeleteApi", () -> isConversationDeleteMethod(conversationDeleteMethod), this::resolveConversationDeleteApi)) return;
         try {
             if (isConversationDeleteMethod(conversationDeleteMethod)) return;
             conversationDeleteMethod = null;
@@ -2646,6 +2772,7 @@ public class DexFinder {
                         + candidates.size() + " key=" + shortKey(runtimeCacheKey));
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveConversationDeleteApi 失败: " + e.getMessage(), e);
         }
     }
@@ -2663,7 +2790,7 @@ public class DexFinder {
     }
 
     public void resolveMessageClearApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveMessageClearApi", () -> messageClearByTalkerMethod != null && messageClearBatchMethod != null, this::resolveMessageClearApi)) return;
         try {
             if (isMessageClearByTalkerMethod(messageClearByTalkerMethod, messageClearBatchMethod)) {
                 return;
@@ -2709,6 +2836,7 @@ public class DexFinder {
             dev.own.utils.HLog.e(TAG + " 原生批量消息清理API定位失败: candidates="
                     + batchCandidates.size() + " key=" + shortKey(runtimeCacheKey));
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveMessageClearApi 失败: " + e.getMessage(), e);
         }
     }
@@ -2738,7 +2866,7 @@ public class DexFinder {
     }
 
     public void resolveConversationMuteApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveConversationMuteApi", () -> isPrivateConversationMuteApiReady() && isChatroomMuteApiReady(), this::resolveConversationMuteApi)) return;
         try {
             if (!isServiceGetterMethod(serviceGetterMethod)) {
                 resolveServiceManagerApi();
@@ -2761,6 +2889,7 @@ public class DexFinder {
                 resolveChatroomMuteApi();
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveConversationMuteApi 失败: " + e.getMessage(), e);
         }
     }
@@ -2967,9 +3096,12 @@ public class DexFinder {
     public synchronized void resolveLocalMessageApi() {
         // Load shared descriptors once, but a globally complete snapshot may still contain
         // an old/missing local-message capability. Never let resolvedAll suppress this repair.
-        if (hostProfile == null) return;
+        if (dynamicLocalMessageBinding != null && dynamicLocalMessageBinding.valid()) return;
+        if (hostProfile == null) { resolveDynamicLocalMessageApi(); return; }
         ensureSnapshotLoaded();
         if (localMessageLocatorResolved && hasLocalMessageApi()) return;
+        if (knownLocalAttempted) { resolveDynamicLocalMessageApi(); return; }
+        knownLocalAttempted = true;
         try {
             // Two exact APK-verified contracts; never probe one version's names in another.
             // Only reflection is used here; no shared DexKit query runs in a recall callback.
@@ -3009,7 +3141,24 @@ public class DexFinder {
             saveLocalMessageCapability();
         } catch (Throwable failure) {
             localMessageLocatorResolved = false;
-            dev.own.utils.HLog.e(TAG + " " + hostProfile.versionName + "(" + hostProfile.versionCode + ") 本地系统提示能力绑定失败", failure);
+            dev.own.utils.HLog.e(TAG + " " + hostProfile.versionName + "(" + hostProfile.versionCode + ") 已知本地消息绑定失效，改用特征校验", failure);
+            resolveDynamicLocalMessageApi();
+        }
+    }
+
+    private void resolveDynamicLocalMessageApi() {
+        dynamicLocalMessageBinding = dynamicLocalLocator.resolve();
+        if (dynamicLocalMessageBinding != null) return;
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+                && dynamicLocalScheduled.compareAndSet(false, true)) {
+            dev.own.hooks.core.DexInstallScheduler.scheduleTask("local-message-graph", "本地消息特征",
+                    dev.own.hooks.core.DexInstallScheduler.Stage.BRIDGE, 0, () -> {
+                        dynamicLocalMessageBinding = dynamicLocalLocator.resolve();
+                        if (dynamicLocalMessageBinding == null && dynamicLocalLocator.isNoMatch()) {
+                            dev.own.hooks.core.DexInstallScheduler.markNoMatch("local-message-graph");
+                        }
+                        return dynamicLocalMessageBinding != null;
+                    });
         }
     }
 
@@ -3029,7 +3178,7 @@ public class DexFinder {
     }
 
     public void resolveGroupMemberDisplayName() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveGroupMemberDisplayName", () -> groupMemberDisplayNameMethod != null, this::resolveGroupMemberDisplayName)) return;
         try {
             if (groupMemberDisplayNameMethod != null) return;
             List<MethodData> methods = dexKit.findMethod(
@@ -3048,12 +3197,13 @@ public class DexFinder {
                 } catch (Throwable ignored) {}
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveGroupMemberDisplayName 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveInviteChatroomMemberApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveInviteChatroomMemberApi", () -> inviteChatroomMemberCtor != null, this::resolveInviteChatroomMemberApi)) return;
         try {
             if (inviteChatroomMemberCtor == null) {
                 inviteChatroomMemberCtor = findInviteChatroomMemberCtor(inviteChatroomMemberClass);
@@ -3079,12 +3229,13 @@ public class DexFinder {
                 break;
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveInviteChatroomMemberApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveAddChatroomMemberApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveAddChatroomMemberApi", () -> addChatroomMemberCtor != null, this::resolveAddChatroomMemberApi)) return;
         try {
             if (addChatroomMemberCtor == null) {
                 addChatroomMemberCtor = findAddChatroomMemberCtor(addChatroomMemberClass);
@@ -3110,12 +3261,13 @@ public class DexFinder {
                 break;
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveAddChatroomMemberApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveDelChatroomMemberApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveDelChatroomMemberApi", () -> delChatroomMemberCtor != null, this::resolveDelChatroomMemberApi)) return;
         try {
             if (delChatroomMemberCtor == null) {
                 delChatroomMemberCtor = findDelChatroomMemberCtor(delChatroomMemberClass);
@@ -3139,12 +3291,13 @@ public class DexFinder {
                 break;
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveDelChatroomMemberApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveRevokeMsgApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveRevokeMsgApi", () -> hasRevokeMsgApi(), this::resolveRevokeMsgApi)) return;
         try {
             if (revokeMsgCtor == null) {
                 revokeMsgCtor = findRevokeMsgCtor(revokeMsgClass);
@@ -3169,12 +3322,13 @@ public class DexFinder {
                 break;
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveRevokeMsgApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveUploadDeviceStepApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveUploadDeviceStepApi", () -> hasUploadDeviceStepApi(), this::resolveUploadDeviceStepApi)) return;
         try {
             if (uploadDeviceStepCtor == null) {
                 uploadDeviceStepCtor = findUploadDeviceStepCtor(uploadDeviceStepClass);
@@ -3199,12 +3353,13 @@ public class DexFinder {
                 break;
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveUploadDeviceStepApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveContactLabelNetworkApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveContactLabelNetworkApi", () -> hasContactLabelNetworkApi(), this::resolveContactLabelNetworkApi)) return;
         try {
             if (addContactLabelCtorString == null) {
                 addContactLabelCtorString = findCtorByExactTypes(addContactLabelClass, String.class);
@@ -3260,6 +3415,7 @@ public class DexFinder {
                 }
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveContactLabelNetworkApi 失败: " + e.getMessage(), e);
         }
     }
@@ -3322,6 +3478,7 @@ public class DexFinder {
             resolveSnsUploadMethods();
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveSnsUploadApi 失败: " + e.getMessage(), e);
         }
     }
@@ -3377,7 +3534,7 @@ public class DexFinder {
     }
 
     public void resolveChatPageApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveChatPageApi", () -> chatPageStartMethod != null && chatPageFragmentEnterMethod != null && chatPageFragmentExitMethod != null, this::resolveChatPageApi)) return;
         try {
             if (chatPageStartMethod != null
                     && chatPageFragmentEnterMethod != null
@@ -3428,12 +3585,13 @@ public class DexFinder {
             }
 
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveChatPageApi 失败: " + e.getMessage(), e);
         }
     }
 
     public void resolveScriptSendHookApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveScriptSendHookApi", () -> chatFooterSendClickMethod != null, this::resolveScriptSendHookApi)) return;
         try {
             if (chatFooterSendClickMethod != null) return;
             List<MethodData> methods = dexKit.findMethod(
@@ -3464,6 +3622,7 @@ public class DexFinder {
                 }
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveScriptSendHookApi 失败: " + e.getMessage(), e);
         }
     }
@@ -4739,6 +4898,7 @@ public class DexFinder {
     }
 
     public boolean hasLocalMessageApi() {
+        if (dynamicLocalMessageBinding != null && dynamicLocalMessageBinding.valid()) return true;
         return hostProfile != null && isLocalMessageInsertMethod(localMessageInsertMethod)
                 && localMessageClass != null && hostProfile.messageClassName.equals(localMessageClass.getName())
                 && localMessageInsertMethod.getParameterTypes()[0] == localMessageClass
@@ -4897,6 +5057,9 @@ public class DexFinder {
             putClass(editor, "coreStorageClass", coreStorageClass);
             putClass(editor, "configStorageClass", configStorageClass);
             putClass(editor, "sqliteDbWrapperClass", sqliteDbWrapperClass);
+            if (dev.own.compat.DatabaseWrapperContract.acceptsShape(sqliteDbWrapperClass)) {
+                editor.putString("sqlite.wrapper.schema", "sqlite-anchor-v1");
+            }
             putMethod(editor, "coreStorageGetter", coreStorageGetter);
             putMethod(editor, "conversationDeleteMethod", conversationDeleteMethod);
             putMethod(editor, "messageClearByTalkerMethod", messageClearByTalkerMethod);
@@ -5138,6 +5301,7 @@ public class DexFinder {
 
             packetCompatLocatorResolved = true;
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolvePacketCompat 失败: " + e.getMessage(), e);
         }
     }
@@ -5234,7 +5398,7 @@ public class DexFinder {
     }
 
     public void resolveGroupSolitaireApi() {
-        if (ensureSnapshotLoaded()) return;
+        if (skipCapability("resolveGroupSolitaireApi", () -> hasGroupSolitaireApi(), this::resolveGroupSolitaireApi)) return;
         try {
             if (groupSolitaireSendMethod != null && groupSolitairePluginClass != null) return;
             List<Class<?>> candidates = new ArrayList<>();
@@ -5257,6 +5421,7 @@ public class DexFinder {
                 break;
             }
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveGroupSolitaireApi 失败: " + e.getMessage(), e);
         }
     }
@@ -5488,6 +5653,7 @@ public class DexFinder {
             }
             ecsGiftLocatorResolved = true;
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveEcsGiftApi 失败: " + e.getMessage(), e);
         }
     }
@@ -5520,6 +5686,7 @@ public class DexFinder {
             }
             protobufLocatorResolved = true;
         } catch (Throwable e) {
+            recordActiveResolverFailure(e);
             dev.own.utils.HLog.e(TAG + " resolveProtobufPacketApi 失败: " + e.getMessage(), e);
         }
     }

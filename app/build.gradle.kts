@@ -10,8 +10,8 @@ android {
     namespace = "dev.own"
     compileSdk = 37
 
-    val autoVersionCode = System.getenv("OWN_VERSION_CODE")?.toIntOrNull() ?: 1
-    val autoVersionName = System.getenv("OWN_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
+    val autoVersionCode = System.getenv("OWN_VERSION_CODE")?.toIntOrNull() ?: 2
+    val autoVersionName = System.getenv("OWN_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.1"
 
     defaultConfig {
         applicationId = "dev.own"

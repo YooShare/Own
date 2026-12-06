@@ -6,6 +6,17 @@ import java.lang.reflect.Method;
 
 /** Standard-reflection boundary fixture; invokeOrThrow preserves InvocationTargetException. */
 public final class KavaReflector {
+    public static Constructor<?> findConstructor(Class<?> type, Class<?>... parameters) {
+        try { Constructor<?> value = type.getDeclaredConstructor(parameters); value.trySetAccessible(); return value; }
+        catch (ReflectiveOperationException missing) { return null; }
+    }
+    public static Field findFieldRecursive(Class<?> type, String name) {
+        for (Class<?> current=type; current!=null; current=current.getSuperclass()) {
+            try { Field value=current.getDeclaredField(name); value.trySetAccessible(); return value; }
+            catch (NoSuchFieldException missing) { }
+        }
+        return null;
+    }
     public static Object newInstance(Constructor<?> constructor, Object... args) {
         try {
             constructor.trySetAccessible();

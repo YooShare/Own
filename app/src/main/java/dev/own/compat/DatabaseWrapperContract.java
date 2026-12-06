@@ -16,8 +16,12 @@ public final class DatabaseWrapperContract {
 
     public static boolean accepts(Class<?> owner, WeChatHostProfile profile) {
         String expected = className(profile);
-        if (owner == null || expected == null || !expected.equals(owner.getName())
-                || owner.isInterface() || Modifier.isAbstract(owner.getModifiers())) return false;
+        return owner != null && expected != null && expected.equals(owner.getName()) && acceptsShape(owner);
+    }
+
+    /** Used only after an anchor hit, or for a descriptor saved under the same runtime/schema. */
+    public static boolean acceptsShape(Class<?> owner) {
+        if (owner == null || owner.isInterface() || Modifier.isAbstract(owner.getModifiers())) return false;
         boolean insert = false, update = false;
         for (Method method : dev.own.utils.KavaReflector.declaredMethods(owner)) {
             if (Modifier.isStatic(method.getModifiers()) || Modifier.isAbstract(method.getModifiers())) continue;

@@ -1,0 +1,11 @@
+Reference: https://github.com/Hchat-dev/Hchat-alt-entry
+Commit: b9863a7be030823f1d53ec0f1db69b07c4d74fec
+License: MIT (copyright notice retained alongside this file)
+
+Own 1.0.1 reuses the shared DEX locator/cache/serial scheduling concepts and
+stable log anchors from this reference, with additional structural, unique
+candidate, field/call graph, cache schema and failure isolation validation.
+Existing Own libxposed API102 and public plugin boundaries are retained.
+Source study and changed paths: docs/OWN_101_CROSS_VERSION.md,
+docs/OWN_101_DYNAMIC_FEATURES.md, docs/OWN_101_CACHE_ISOLATION.md.
+The reference checkout is read-only and is not bundled in the APK.

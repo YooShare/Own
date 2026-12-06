@@ -4,6 +4,7 @@ import android.os.Looper
 import dev.own.compat.xposed.XC_MethodHook
 import dev.own.compat.FinderDetailContract
 import dev.own.dexkit.DexMethodCache
+import dev.own.dexkit.HostFinderDetailLocator
 import dev.own.hooks.api.core.WeChatApis
 import dev.own.hooks.core.FeatureContext
 import dev.own.hooks.core.HookRegistry
@@ -92,10 +93,6 @@ internal class FinderFeedDetailResolver private constructor(
 
     companion object {
         private const val TAG = "[Own:FinderDetail]"
-        private const val PREFS_NAME = "Own_finder_feed_detail_cache"
-        private const val CACHE_CONSTRUCTOR = "request_constructor_v3"
-        private const val CACHE_CALLBACK = "request_callback_v3"
-        private const val CACHE_DISPATCH = "request_dispatch_v3"
         private const val FINDER_OBJECT_CLASS = "com.tencent.mm.protocal.protobuf.FinderObject"
         private const val FEED_OBJECT_FIELD_INDEX = 2
         private const val REF_OBJECT_LIST_FIELD_INDEX = 10
@@ -106,47 +103,10 @@ internal class FinderFeedDetailResolver private constructor(
         private val hookedCallbacks = Collections.newSetFromMap(ConcurrentHashMap<Method, Boolean>())
 
         fun locate(context: FeatureContext): FinderFeedDetailResolver? {
-            val contract = FinderDetailContract.forHost(context.dexFinder().hostProfile) ?: return null
-            val hostContext = context.hostContext()
-            val classLoader = context.hostClassLoader()
-            val runtimeKey = DexMethodCache.runtimeKey(hostContext, classLoader)
-            val prefs = DexMethodCache.prefs(hostContext, PREFS_NAME)
-            var constructor = DexMethodCache.loadConstructor(
-                prefs,
-                runtimeKey,
-                classLoader,
-                CACHE_CONSTRUCTOR
-            )?.takeIf { contract.matchesConstructor(it) }
-            var callback = DexMethodCache.load(prefs, runtimeKey, classLoader, CACHE_CALLBACK)
-                ?.takeIf { contract.matchesCallback(it) }
-            if (constructor == null || callback == null) {
-                DexMethodCache.clear(prefs, runtimeKey, CACHE_CONSTRUCTOR)
-                DexMethodCache.clear(prefs, runtimeKey, CACHE_CALLBACK)
-                val owner = KavaReflector.loadClass(contract.requestClassName, classLoader) ?: return null
-                constructor = KavaReflector.declaredConstructors(owner).singleOrNull { contract.matchesConstructor(it) }
-                callback = KavaReflector.declaredMethods(owner).singleOrNull { contract.matchesCallback(it) }
-            }
-            val resolvedConstructor = constructor ?: run {
-                HLog.e("$TAG ${contract.cacheVersion} 请求构造签名缺失: ${contract.requestClassName}")
-                return null
-            }
-            val resolvedCallback = callback ?: run {
-                HLog.e("$TAG ${contract.cacheVersion} 响应回调签名缺失: ${contract.requestClassName}")
-                return null
-            }
-            val dispatch = if (contract.usesCgi) {
-                DexMethodCache.load(prefs, runtimeKey, classLoader, CACHE_DISPATCH)
-                    ?.takeIf { contract.matchesDispatch(it) }
-                    ?: KavaReflector.declaredMethods(resolvedConstructor.declaringClass)
-                        .singleOrNull { contract.matchesDispatch(it) }
-                    ?: return null.also { HLog.e("$TAG ${contract.cacheVersion} CGI发送入口签名缺失") }
-            } else null
-            if (!installCallbackHook(resolvedCallback, contract)) return null
-            DexMethodCache.saveConstructor(prefs, runtimeKey, CACHE_CONSTRUCTOR, resolvedConstructor)
-            DexMethodCache.save(prefs, runtimeKey, CACHE_CALLBACK, resolvedCallback)
-            if (dispatch != null) DexMethodCache.save(prefs, runtimeKey, CACHE_DISPATCH, dispatch)
-            else DexMethodCache.clear(prefs, runtimeKey, CACHE_DISPATCH)
-            return FinderFeedDetailResolver(runtimeKey, resolvedConstructor, contract, dispatch)
+            val located = HostFinderDetailLocator.locate(context) ?: return null
+            if (!installCallbackHook(located.callback, located.contract)) return null
+            val runtimeKey = DexMethodCache.runtimeKey(context.hostContext(), context.hostClassLoader())
+            return FinderFeedDetailResolver(runtimeKey, located.constructor, located.contract, located.dispatch)
         }
 
         private fun installCallbackHook(method: Method, contract: FinderDetailContract): Boolean {

@@ -10,6 +10,7 @@ import java.lang.reflect.Method;
  */
 public class DexFinder {
     public WeChatHostProfile hostProfile = WeChatHostProfile.WX_8080;
+    public dev.own.compat.LocalMessageBinding dynamicLocalMessageBinding;
     public Class<?> localMessageClass;
     public Constructor<?> localMessageCtor;
     public Method localSystemMessageMethod;

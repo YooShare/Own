@@ -103,6 +103,12 @@ public final class DexFinderBindingHarness {
     public Method localMessageServiceGetterMethod;
     public Method localMessageStorageGetterMethod;
     private boolean localMessageLocatorResolved;
+    private boolean knownLocalAttempted;
+    /** Dynamic graph boundary is exercised in run_own_dynamic_core_tests, not this known-profile suite. */
+    public static class DynamicBoundary { public boolean valid() { return false; } }
+    public DynamicBoundary dynamicLocalMessageBinding;
+    public int dynamicAttempts;
+    private void resolveDynamicLocalMessageApi() { dynamicAttempts++; }
     public int snapshotLoads;
     public boolean snapshotLoadResult;
     public int localSaves;
@@ -224,7 +230,8 @@ def main():
         common.mkdir()
         out_78.mkdir()
         out_80.mkdir()
-        compile_sources(javac, [PROFILE, HOST_SCOPE, SUITE, generated, gate] + support, common)
+        compile_sources(javac, [PROFILE, HOST_SCOPE, SUITE, generated, gate,
+                                 ROOT / 'app/src/main/java/dev/own/compat/HostLoadPolicy.java'] + support, common)
         compile_sources(javac, fixture_78, out_78, common)
         compile_sources(javac, fixture_80, out_80, common)
         invalid_root = temporary / 'invalid'

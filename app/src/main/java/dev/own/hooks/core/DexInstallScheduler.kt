@@ -46,21 +46,37 @@ object DexInstallScheduler {
             previous?.let(::cancelState)
             State(label, generation).also { states[key] = it }
         } else previous
-        if (state.installed.get()) return@synchronized
+        if (state.installed.get() || state.terminal.get()) return@synchronized
         state.label = label
         state.stage = stage
         state.priority = priority
         state.installer = installer
         if (!isReady(stage)) return@synchronized
-        if (!state.running.get() && !state.retryScheduled.get() &&
-            state.retryIndex.get() >= MAX_RETRY_ATTEMPTS
-        ) state.retryIndex.set(0)
         runNow(key, state)
     }
 
     @JvmStatic
     fun scheduleTask(key: String, label: String, stage: Stage, priority: Int, installer: Callable<Boolean>) {
         schedule(key, label, stage, priority) { installer.call() == true }
+    }
+
+    /** A completed search with no unique match is terminal for this key/generation, not installed.
+     * Do not use for missing runtime dependencies or a failed/interrupted search.
+     */
+    @JvmStatic
+    fun markNoMatch(key: String) = synchronized(stateLock) {
+        val registry = HookRegistry.get()
+        val generation = registry.installationGeneration()
+        if (key.isBlank() || !registry.isInstallationGenerationActive(generation)) return@synchronized
+        val previous = states[key]
+        val state = if (previous == null || previous.generation != generation) {
+            previous?.let(::cancelState)
+            State(key, generation).also { states[key] = it }
+        } else previous
+        if (!state.installed.get()) {
+            state.terminal.set(true)
+            cancelState(state)
+        }
     }
 
     @JvmStatic fun markDexBridgeReady() { advanceReady(Stage.BRIDGE) }
@@ -77,6 +93,9 @@ object DexInstallScheduler {
     }
 
     private fun advanceReady(stage: Stage) {
+        val registry = HookRegistry.get()
+        if (!registry.isInstallationGenerationActive(registry.installationGeneration())) return
+        // Ready advances only the scan barrier; it makes no claim about any API's installation.
         while (true) {
             val current = readyLevel.get()
             if (current >= stage.level) break
@@ -122,7 +141,8 @@ object DexInstallScheduler {
         states[key] === state && HookRegistry.get().isInstallationGenerationActive(state.generation)
 
     private fun runNow(key: String, state: State) = synchronized(stateLock) {
-        if (!isCurrent(key, state) || !isReady(state.stage) || state.installed.get() || state.installer == null) {
+        if (!isCurrent(key, state) || !isReady(state.stage) || state.installed.get() ||
+            state.terminal.get() || state.retryScheduled.get() || state.installer == null) {
             return@synchronized
         }
         if (!state.running.compareAndSet(false, true)) return@synchronized
@@ -142,7 +162,7 @@ object DexInstallScheduler {
         try {
             synchronized(dexKitExecutionLock) {
                 val installer = synchronized(stateLock) {
-                    if (isCurrent(key, state) && !state.installed.get()) state.installer else null
+                    if (isCurrent(key, state) && !state.installed.get() && !state.terminal.get()) state.installer else null
                 } ?: return
                 ok = HookRegistry.get().withInstallationGeneration(state.generation) { installer() }
             }
@@ -157,6 +177,8 @@ object DexInstallScheduler {
                 if (states[key] === state) {
                     if (!isCurrent(key, state)) {
                         states.remove(key, state)
+                        cancelState(state)
+                    } else if (state.terminal.get()) {
                         cancelState(state)
                     } else if (ok || state.installed.get()) {
                         state.installed.set(true)
@@ -178,10 +200,11 @@ object DexInstallScheduler {
     }
 
     private fun scheduleRetry(key: String, state: State) {
-        if (!isCurrent(key, state) || state.installed.get()) return
+        if (!isCurrent(key, state) || state.installed.get() || state.terminal.get()) return
         if (!state.retryScheduled.compareAndSet(false, true)) return
         val index = state.retryIndex.getAndIncrement()
         if (index >= MAX_RETRY_ATTEMPTS) {
+            state.terminal.set(true)
             state.retryScheduled.set(false)
             state.installer = null
             HLog.e("$TAG ${state.label} 多次安装失败，停止本轮重试")
@@ -214,6 +237,7 @@ object DexInstallScheduler {
         var future: FutureTask<Unit>? = null
         var retryTask: Runnable? = null
         val installed = AtomicBoolean(false)
+        val terminal = AtomicBoolean(false)
         val running = AtomicBoolean(false)
         val retryScheduled = AtomicBoolean(false)
         val retryIndex = AtomicInteger(0)
