@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""Check the explicit Own product scope without starting Android or user code."""
+from pathlib import Path
+import re
+import xml.etree.ElementTree as ET
+
+ROOT=Path(__file__).resolve().parents[1]
+JAVA=ROOT/'app/src/main/java/dev/own'
+
+def read(relative):
+    return (JAVA/relative).read_text(encoding='utf-8')
+
+def main():
+    product=ROOT/'app/src/main/java/dev/own'
+    registry=(product/'product/FeatureAssembly.kt').read_text()
+    registered=re.findall(r'\.register\((\w+)\(\)\)',registry)
+    expected=['SettingsFeature','WechatApiFeature','AntiRecallFeature','QQMusicOrderFeature',
+              'SnsAntiRecallFeature','ScheduledTaskFeature','QuickTerminateFeature','ScriptPluginFeature',
+              'SwipeQuoteFeature','RemoveMomentsAdsFeature','InputHintFeature','FakeScanCameraFeature',
+              'TypingReportBlockFeature','CallMediaLimitFeature','EmojiSaveFeature','ProfileIdFeature']
+    assert registered==expected,registered
+    allowed=read('ui/UIRegistry.kt')
+    assert 'FeatureCatalog.contains(provider.featureId())' in allowed
+    catalog=(product/'product/FeatureCatalog.java').read_text()
+    ids=set(re.findall(r'public static final String \w+ = "([a-z_]+)";',catalog))
+    assert ids=={'anti_recall','sns_anti_recall','qq_music_order','scheduled_task',
+                 'quick_terminate','script_plugin','swipe_quote','remove_moments_ads','input_hint','fake_scan_camera',
+                 'block_typing_report','emoji_save','call_media_limit','profile_id'}
+    page=read('ui/miuix/MiuixSettingsPage.kt')
+    home=page.split('internal fun MainSettingsPage(',1)[1].split('internal fun List<FeatureSettingsProvider>.filterByIds',1)[0]
+    assert 'dev.own.ui.OwnSettingsHome(context, providers, listState, onOpenProvider, onOpenScriptPluginManager)' in home
+    home=(product/'ui/SettingsHome.kt').read_text()
+    assert 'title = "Own"' in home
+    assert home.index('InlineHomeSearch(query)') < home.index('HostInfoCard(context)') < home.index('sections.forEach')
+    assert 'section.providers.forEachIndexed' in home and 'FeatureControlRow(context, provider)' in home
+    assert 'HomeFeatureIndex.sections(providers, query, ::featureSubSearchTerms)' in home
+    assert 'BasicTextField(value = query, onValueChange = onQueryChange' in home
+    assert 'onOpenGroup' not in home and 'onOpenSearch' not in home
+    assert 'openDetail(DetailPage.Search)' not in page and 'SettingsSearchPage(' not in page
+    assert 'SearchPageInlineField' not in page
+    for decoration in ('NavIcons', 'ImageVector', 'imageVector', 'HomeGroupRow'):
+        assert decoration not in home,decoration
+    assert 'HomeSearchIcon()' in home and 'drawCircle(' in home and 'drawLine(' in home
+    assert 'contentDescription = "搜索"' in home
+    grouping=(product/'ui/HomeFeatureIndex.kt').read_text()
+    assert 'providers.associateBy { it.featureId() }' in grouping
+    grouped_ids=re.findall(r'FeatureCatalog\.(\w+)',grouping)
+    assert len(grouped_ids)==14 and len(set(grouped_ids))==14,grouped_ids
+    assert all(f'Spec("{key}"' in grouping for key in ('chat','moments','tools','enhance'))
+    expected_home_order={
+        'chat':['ANTI_RECALL','INPUT_HINT','GESTURES','TYPING_REPORT_BLOCK'],
+        'moments':['SNS_ANTI_RECALL','MOMENTS_ADS'],
+        'tools':['MUSIC','SCHEDULE','LOCAL_PLUGINS'],
+        'enhance':['EMOJI_SAVE','TERMINATE','SCAN_CAMERA','CALL_MEDIA_LIMIT','PROFILE_ID']}
+    for key, ids in expected_home_order.items():
+        section=grouping.split(f'Spec("{key}"',1)[1].split(')),',1)[0]
+        actual=re.findall(r'FeatureCatalog\.(\w+)',section)
+        assert actual==ids,(key,actual,ids)
+    assert 'withContext(Dispatchers.IO)' in home and 'ScriptPluginManager.listForDisplay(appContext)' in home
+    assert 'onDispose { subscription?.unsubscribe() }' in home
+    info=(product/'ui/HostInfoCard.kt').read_text()
+    for token in ('WeChatApis.account()', 'getSelfProfileField(WeChatAccountApi.FIELD_WXID)',
+                  'getAvatarUrl(wxId, false)', 'getPackageInfo(WECHAT_PACKAGE', 'Dispatchers.IO',
+                  'AVATAR_MAX_BYTES', 'AVATAR_THUMBNAIL_EDGE', '.callTimeout(5,',
+                  'generation.incrementAndGet()', 'publish = null', 'subscription?.unsubscribe()'):
+        assert token in info,token
+    assert not re.search(r'\.selfWxId\s*\(',info)
+    assert 'getSelfProfileField(WeChatAccountApi.FIELD_PHONE' not in info
+    assert 'getSelfProfileField(WeChatAccountApi.FIELD_EMAIL' not in info
+    for hidden in ('customWxId', 'FIELD_CUSTOM_WXID', '微信号：', 'BuildConfig', 'Build.VERSION.RELEASE'):
+        assert hidden not in info,hidden
+    card=info.split('internal fun HostInfoCard(',1)[1].split('/** Pure display helpers',1)[0]
+    assert card.index('identityLines.forEach') < card.index('text = "微信 · $weChatVersion"')
+    assert 'min = 106.dp' in card
+    pages=read('ui/miuix/MiuixSettingsPagePages.kt')
+    sections=read('ui/miuix/MiuixSettingsPageSections.kt')
+    local=read('ui/miuix/OwnLocalPluginPage.kt')
+    def function_body(source, name):
+        match=re.search(r'(?m)^(?:internal |private )?fun '+re.escape(name)+r'\(', source)
+        assert match,name
+        after=source[match.start():]
+        end=re.search(r'(?m)^(?:internal |private )?fun \w+\(',after[1:])
+        return after if end is None else after[:end.start()+1]
+    for source,names in ((page,('InputHintMiuixPage','SnsAntiRecallMiuixPage','CallMediaLimitMiuixPage',
+                                'TypingReportBlockMiuixPage','ProfileIdMiuixPage')),
+                          (sections,('AntiRecallMiuixPage','QQMusicOrderMainPage','SwipeQuoteMiuixPage',
+                                     'ScheduledTaskMainPage','ScheduledTaskEditorPage','EmojiSaveMiuixPage')),
+                          (pages,('ContactPickerPage','FavoritePickerPage','ScriptPluginManagerPage'))):
+        for name in names:
+            body=function_body(source,name)
+            assert 'onBack = onBack' in body,(name,'missing explicit nested back')
+            assert 'bottomBar =' not in body,(name,'legacy bottom bar still reachable')
+            assert 'BottomActionBar(' not in body,(name,'bottom return still reachable')
+            assert 'bottom = padding.calculateBottomPadding() + 84.dp' not in body,name
+    assert 'floatingActions = {' in local and 'onBack = ::requestBack' in local
+    assert 'text = "返回"' not in local
+    anti_recall=function_body(sections,'AntiRecallMiuixPage')
+    assert 'contentHorizontalPadding = 18.dp' in anti_recall
+    assert 'useSettingsRowTypography = true' in anti_recall
+    hint=function_body(page,'InputHintMiuixPage')
+    assert 'minLines = 1' in hint
+    assert 'contentHorizontalPadding = 18.dp' in hint
+    assert 'useSettingsRowTypography = true' in hint
+    assert 'InfoRow("当前提示", preview, 15.sp)' in hint
+    assert 'fontSize = fontSize' in pages
+    for text in ('primaryText = "保存"','secondaryText = "重置"','middleText = "取消"'):
+        assert text in hint,text
+    assert 'PageActionColumn(' in hint
+    schedule_main=function_body(sections,'ScheduledTaskMainPage')
+    assert '任务列表(${tasks.size})' in schedule_main
+    assert 'ScheduledTaskAddButton(onClick = onAdd)' in schedule_main
+    assert '还没有任务，点击下方加号创建定时任务。' in schedule_main
+    assert '发送计划' not in schedule_main and 'floatingActions =' not in schedule_main
+    assert '启用定时任务' not in schedule_main and 'onEnabledChange' not in schedule_main
+    assert 'FeatureCatalog.SCHEDULE to TogglePreference(ScheduledTaskSettings.PREFS_NAME, ScheduledTaskSettings.KEY_ENABLE' in (product/'ui/FeatureControlRow.kt').read_text()
+    scheduled_page=function_body(sections,'ScheduledTaskMiuixPage')
+    assert scheduled_page.count('useHomeSearchStyle = true') == 2
+    assert 'useHomeSearchStyle = true' in scheduled_page and 'FavoritePickerRequest(' in scheduled_page
+    scheduled_editor=function_body(sections,'ScheduledTaskEditorPage')
+    assert 'minimumFieldHeight = 48.dp' not in scheduled_editor
+    assert scheduled_editor.count('useSecondaryVariantSurface = true') >= 2
+    assert scheduled_editor.count('useSettingsRowTypography = true') >= 2
+    chat_content=function_body(sections,'ScheduledTaskChatContentRows')
+    assert 'minLines = 1' in chat_content and 'minLines = if (item.type == ScheduledTaskSettings.TYPE_XML)' not in chat_content
+    assert 'useSettingsRowTypography = true' in chat_content
+    moments_content=function_body(sections,'ScheduledTaskMomentsContentRows')
+    assert 'minLines = 1' in moments_content and 'useSecondaryVariantSurface = true' in moments_content
+    assert 'floatingActions =' in function_body(sections,'ScheduledTaskEditorPage')
+    assert 'floatingActions =' in function_body(pages,'ScriptPluginManagerPage')
+    assert 'ScriptPluginReadmeDialog(' not in pages and 'readme' not in local.lower()
+    for token in ('ScriptPluginRuntime.callOpenSettings(plugin.id)', 'ScriptPluginRuntime.setPluginEnabled(context, plugin.id, next)'):
+        assert token in pages,token
+    for name,end in (('PathSwitchRow','ScriptPluginRow'),('ScriptPluginRow','ScriptPluginPathDialog')):
+        row=pages.split('internal fun '+name+'(',1)[1].split('internal fun '+end+'(',1)[0]
+        assert 'dev.own.ui.SettingsSwitch(checked, title' in row
+        assert 'imageVector' not in row and 'rememberPressFeedbackColor' not in row
+        assert not re.search(r'(?<![\w.])Switch\(',row)
+    manager=function_body(pages,'ScriptPluginManagerPage')
+    manager_row=function_body(pages,'ScriptPluginManagerRow')
+    toolbar=function_body(pages,'ScriptPluginSelectionToolbar')
+    compact=(product/'ui/CompactSelectionAction.kt').read_text()
+    assert 'HomeSearchField(' in manager and 'placeholder = "搜索本地插件"' in manager
+    assert 'onQueryChange = { query = it }' in manager and 'SearchBarSurface(' not in manager
+    assert '.padding(horizontal = 14.dp, vertical = 8.dp)' in manager_row
+    assert 'detectDragGesturesAfterLongPress' in manager_row and 'contentDescription = "管理插件"' in manager_row
+    assert toolbar.count('visualMinHeight = 24.dp') == 2 and 'minHeight = 48.dp' in compact
+    assert 'SettingsActionRow("本地插件管理"' in pages and 'fontSize = 15.sp' in pages and 'fontSize = 12.sp' in pages
+
+    controls=(product/'ui/FeatureControlRow.kt').read_text()
+    toggle_ids=re.findall(r'FeatureCatalog\.(\w+) to TogglePreference',controls)
+    assert len(toggle_ids)==14 and len(set(toggle_ids))==14,toggle_ids
+    assert {'GESTURES','SNS_ANTI_RECALL','TYPING_REPORT_BLOCK','EMOJI_SAVE','CALL_MEDIA_LIMIT','PROFILE_ID'} <= set(toggle_ids)
+    assert 'readValue = SwipeQuoteSettings::homeEnabled' in controls
+    assert 'readValue = SnsAntiRecallSettings::homeEnabled' in controls
+    assert 'key in spec.observedKeys' in controls
+    swipe_settings=read('hooks/items/swipequote/SwipeQuoteSettings.kt')
+    for key in ('KEY_HOME_ENABLE', 'KEY_ENABLE', 'KEY_REPEAT_ENABLE', 'KEY_REPEAT_MENU_ENABLE'):
+        assert key in swipe_settings, key
+    assert 'preferences.contains(KEY_HOME_ENABLE)' in swipe_settings
+    assert 'KEY_REPEAT_ENABLE, DEFAULT_REPEAT_ENABLE' in swipe_settings
+    swipe_runtime=read('feature/gesture/SwipeQuoteFeature.kt')
+    assert swipe_runtime.count('SwipeQuoteSettings.homeEnabled(sp)') == 3
+    sns_settings=read('hooks/items/moments/SnsAntiRecallSettings.kt')
+    for key in ('KEY_HOME_ENABLE', 'KEY_ENABLE', 'KEY_COMMENT_ENABLE'):
+        assert key in sns_settings, key
+    assert 'preferences.contains(KEY_HOME_ENABLE)' in sns_settings
+    assert 'KEY_COMMENT_ENABLE, DEFAULT_COMMENT_ENABLE' in sns_settings
+    sns_runtime=read('hooks/items/moments/SnsAntiRecallFeature.kt')
+    assert sns_runtime.count('SnsAntiRecallSettings.homeEnabled(prefs)') == 2
+    assert 'FeatureUiPolicy.detailHint(featureId)' in controls
+    assert '"配置"' not in controls
+    assert 'val hasDetails = FeatureUiPolicy.hasDetails(featureId)' in controls
+    assert 'HomeFeatureRow(' in controls
+    assert 'summary = provider.subtitle()' in controls
+    assert 'detailHint = FeatureUiPolicy.detailHint(featureId)' in controls
+    assert 'onOpen = if (hasDetails) onOpen else null' in controls
+    assert 'ScriptPluginRuntime.setGlobalEnabled(appContext, next).getOrThrow()' in controls
+    assert 'ScheduledTaskRuntimeCoordinator.reload()' in controls
+    assert 'withContext(Dispatchers.IO)' in controls and 'finally { busy = false }' in controls
+    assert 'unregisterOnSharedPreferenceChangeListener(listener)' in controls
+    for removed in ('"版本"','"点歌用法"','"致谢"','PluginMarketClient.moduleUpdate'):
+        assert removed not in home,removed
+    screens=(product/'ui/FeatureScreens.kt').read_text()
+    assert 'FeatureCatalog.LOCAL_PLUGINS -> OwnLocalPluginPage(context, provider, onBack)' in screens
+    assert 'dev.own.ui.FeatureScreen(context, provider, onBack)' in page
+    assert len(re.findall(r'FeatureCatalog\.\w+ ->',screens))==7
+    for feature in ('TYPING_REPORT_BLOCK','EMOJI_SAVE','CALL_MEDIA_LIMIT','PROFILE_ID'):
+        assert f'FeatureCatalog.{feature} ->' not in screens
+    for direct in ('MOMENTS_ADS', 'TERMINATE', 'SCAN_CAMERA', 'TYPING_REPORT_BLOCK',
+                   'EMOJI_SAVE', 'CALL_MEDIA_LIMIT', 'PROFILE_ID'):
+        assert f'FeatureCatalog.{direct} ->' not in screens
+    ui_policy=(product/'ui/FeatureUiPolicy.kt').read_text()
+    for direct in ('MOMENTS_ADS', 'TERMINATE', 'SCAN_CAMERA', 'TYPING_REPORT_BLOCK',
+                   'EMOJI_SAVE', 'CALL_MEDIA_LIMIT', 'PROFILE_ID'):
+        assert f'FeatureCatalog.{direct}' in ui_policy
+    assert 'FeatureUiPolicy.hasDetails' in page
+    sns_page=function_body(page,'SnsAntiRecallMiuixPage')
+    assert sns_page.count('useSecondaryVariantSurface = true') == 2
+    assert 'minimumFieldHeight = 48.dp' not in sns_page
+    assert sns_page.count('useSettingsRowTypography = true') == 2
+    input_row=function_body(pages,'InputRow')
+    assert 'SettingsRowTitle(title)' in input_row and 'FeatureSummaryText(summary)' in input_row
+    assert 'SettingsTextFieldSurface(' in input_row
+    field_surface=function_body(pages,'SettingsTextFieldSurface')
+    assert 'background(MiuixTheme.colorScheme.secondaryVariant)' in field_surface
+    assert 'heightIn(min = minimumFieldHeight ?: 0.dp)' in field_surface
+    variable_input=function_body(pages,'VariableInputRow')
+    assert 'SettingsTextFieldSurface(' in variable_input
+    qq_page=function_body(sections,'QQMusicOrderMainPage')
+    assert qq_page.count('useSettingsRowTypography = true') == 3
+    assert qq_page.count('useSecondaryVariantSurface = true') == 3
+    assert 'placeholder = QQMusicOrderSettings.DEFAULT_APP_ID' in qq_page
+    qq_route=function_body(sections,'QQMusicOrderMiuixPage')
+    assert 'useHomeSearchStyle = true' in qq_route
+    contact_picker=function_body(pages,'ContactPickerPage')
+    assert 'if (request.useHomeSearchStyle)' in contact_picker
+    assert 'placeholder = searchSummary' in contact_picker
+    assert '昵称 / 群聊备注 / wxid' in contact_picker
+    input_hint_page=function_body(page,'InputHintMiuixPage')
+    assert 'minLines = 1' in input_hint_page
+    assert 'contentHorizontalPadding = 18.dp' in input_hint_page
+    assert 'useSettingsRowTypography = true' in input_hint_page
+    assert 'InfoRow("当前提示", preview, 15.sp)' in input_hint_page
+    gesture_page=function_body(sections,'SwipeQuoteMiuixPage')
+    assert gesture_page.count('SwitchRow(') == 3
+    for removed in ('AgentMiuixPage','AutoRedPacketFeature.ID','CodexTerminal'):
+        assert removed not in screens
+    assert 'page is DetailPage.ScriptPluginAgent || page is DetailPage.ScriptPluginMarket' in page
+    strings=ET.parse(ROOT/'app/src/main/res/values/strings.xml').getroot()
+    assert next(s.text for s in strings if s.get('name')=='app_name')=='Own'
+    build=(ROOT/'app/build.gradle.kts').read_text()
+    assert 'applicationId = "dev.own"' in build
+    assert re.search(r'val autoVersionCode\s*=\s*System\.getenv\("OWN_VERSION_CODE"\)\?\.toIntOrNull\(\)\s*\?:\s*1\b', build)
+    assert re.search(r'val autoVersionName\s*=\s*System\.getenv\("OWN_VERSION_NAME"\)\?\.takeIf\s*\{\s*it\.isNotBlank\(\)\s*\}\s*\?:\s*"1\.0\.0"', build)
+    assert 'versionCode = autoVersionCode' in build and 'versionName = autoVersionName' in build
+    dex=(product/'dexkit/DexFinder.java').read_text()
+    cache_branch=dex.split('if (loadCache()) {',1)[1].split('cacheDescriptorInvalid = false',1)[0]
+    assert cache_branch.index('repairCachedXmlAppMsgApi();') < cache_branch.index('resolvedAll = true;')
+    cache_repair=dex.split('private void repairCachedXmlAppMsgApi()',1)[1].split('public void resolveSendXmlApi()',1)[0]
+    for required in ('resolveSendXmlApi();', 'cachedWrapper != sendXmlAppMsgMethod',
+                     'cachedParser != appMsgParseMethod', 'saveCache();'):
+        assert required in cache_repair,required
+    xml_resolver=dex.split('public void resolveSendXmlApi()',1)[1].split('private boolean isSendXmlAppMsgCacheCurrent()',1)[0]
+    for token in ('mkMethodUsingStrings("summerbig sendAppMsg attachFilePath")',
+                  'if (!isSendXmlAppMsgMethod(method)) continue;',
+                  'com.tencent.mm.pluginsdk.model.app.k0',
+                  'resolveAppMsgParseMethod(method.getParameterTypes()[0])'):
+        assert token in xml_resolver,token
+    assert 'sendXmlAppMsgRawMethod' not in dex
+    xml_validator=dex.split('private boolean isSendXmlAppMsgMethod(',1)[1].split('private boolean isAppMsgParseMethod(',1)[0]
+    assert 'params.length != 10 && params.length != 12' in xml_validator
+    cache_load=dex.split('sendXmlAppMsgMethod = loadMethod("sendXmlAppMsgMethod")',1)[1].split('groupSolitairePluginClass',1)[0]
+    assert 'sendXmlAppMsgResolutionAttempted' in cache_load and 'sendXmlAppMsgMethod = null;' in cache_load
+    cache_save=dex.split('putMethod(editor, "sendXmlAppMsgMethod"',1)[1].split('putClass(editor, "groupSolitairePluginClass"',1)[0]
+    assert 'XML_APPMSG_LOCATOR_VERSION_KEY' in cache_save and 'XML_APPMSG_LOCATOR_FOUND_KEY' in cache_save
+    message_sender=read('hooks/api/message/WeChatMessageApi.java')
+    sender=message_sender.split('private boolean sendAppMsgXml(',1)[1].split('private Object parseAppMessage(',1)[0]
+    assert 'if (!canSendXml())' in sender and 'isHchatAppMsgMethod(sendMethod)' not in sender
+    assert 'return dexFinder != null && dexFinder.sendXmlAppMsgMethod != null;' in message_sender
+    assert 'if (params.length == 10)' in message_sender
+    assert 'args[9] = 0L;' in message_sender
+    assert 'params.length == 12 ? newMsgIdTalker(params[9], talker) : null' in message_sender
+    assert 'args[9] = msgIdTalker;' in message_sender
+    assert 'args[10] = Boolean.FALSE;' in message_sender and 'args[11] = "";' in message_sender
+    assert 'args[6] = clientMsgId;' in message_sender and 'args[4] = "";' in message_sender
+    assert 'args[12]' not in message_sender
+    wrapper_test=(ROOT/'app/src/test/java/dev/own/hooks/api/message/WeChatMessageApiHchatWrapperTest.java').read_text()
+    for token in ('tenParameterArgumentsMatchHchatOrderAndLongZeroTail',
+                  'twelveParameterArgumentsMatchHchatMsgIdTalkerAndFlags'):
+        assert token in wrapper_test,token
+    hchat_doc=(ROOT/'docs/OWN_305_RELEASE.md').read_text()
+    assert ('Code 37' in hchat_doc or 'Code37' in hchat_doc), 'missing tested Code37 base'
+    assert 'Code39' in hchat_doc and '临时日志' in hchat_doc
+    verifier=(ROOT/'scripts/verify_wxenh_hchat_appmsg.py').read_text()
+    for token in ('TARGETS', 'Hchat-compatible 12-arg wrapper delegates to raw sender',
+                  'unique Hchat 10/12 wrapper shape selects 12-arg overload'):
+        assert token in verifier,token
+    bridge=read('hooks/items/script/ScriptWaBridge.kt')
+    assert 'val result = sender.sendXml(talker, content)' in bridge
+    runtime=read('hooks/items/script/ScriptPluginRuntime.kt')
+    assert 'void sendXmlMsg(String talker, String content) { wa.sendXmlMsg(talker, content); }' in runtime
+    message_hook=read('hooks/items/script/ScriptMessageHook.kt')
+    for source in (bridge, runtime, message_hook):
+        for removed in ('AI诊断', 'logAiDiagnostic', 'logAiCallbackDiagnostic',
+                        'diagnosticKind', 'aiCommandKind', 'onHandleMsg enter kind='):
+            assert removed not in source,removed
+    assert 'fun captureHandleMsgDispatch(msgInfoBean: ScriptMessageBean)' in runtime
+    assert 'ScriptPluginRuntime.captureHandleMsgDispatch(message)' in message_hook
+    reference_api=read('hooks/api/core/WeChatApis.java')
+    assert 'public WeChatMessageApi sender()' in reference_api
+    input_hint=read('feature/input/InputHintFeature.kt')
+    for required in ('CHAT_FOOTER_CLASS = "com.tencent.mm.pluginsdk.ui.chat.ChatFooter"',
+                     '"setHint",\n            CharSequence::class.java',
+                     'method.returnType != Void.TYPE', 'method.declaringClass != footerClass',
+                     'XC_MethodHook(XCallback.PRIORITY_HIGHEST)',
+                     'override fun beforeHookedMethod(param: MethodHookParam)',
+                     'override fun afterHookedMethod(param: MethodHookParam)',
+                     'isInputEmpty(input)', 'param.args[0] = decision.valueToWrite',
+                     'if (afterOriginal) writeHint(input, decision.valueToWrite)',
+                     'InputHintOwnership(readHint(input))'):
+        assert required in input_hint, required
+    assert 'TextView.setHint' not in input_hint and 'findMethodRecursive(\n            TextView::class.java' not in input_hint
+    hint_settings=read('hooks/items/inputhint/InputHintSettings.kt')
+    for required in ('fun decideHintForInput(', 'fun decideHostHintWrite(',
+                     'sameHint(requestedHint, ownership.appliedHint)',
+                     'shouldWrite = moduleOwnsCurrent && !sameHint(currentHint, nativeHint)'):
+        assert required in hint_settings, required
+    bootstrap=read('runtime/OwnModule.java')
+    assert 'WeChatHostProfile.supports(versionName, versionCode)' in bootstrap
+    assert '!isSupportedHostVersion(info.versionName, code)' in bootstrap
+    profile=read('compat/WeChatHostProfile.java')
+    for target in ('new WeChatHostProfile("8.0.78", 3180L)', 'new WeChatHostProfile("8.0.80", 3220L)'):
+        assert target in profile
+    assert 'return null;' in profile
+    host_runtime=read('runtime/HostRuntime.java')
+    assert '!OwnModule.isSupportedHostVersion(host.versionName, host.versionCode)' in host_runtime
+    assert 'io.github.kyant0:backdrop' not in build
+    glass=read('ui/miuix/OwnGlass.kt')
+    scaffold=(product/'ui/SettingsScaffold.kt').read_text()
+    components=(product/'ui/SettingsComponents.kt').read_text()
+    home_row=components.split('internal fun HomeFeatureRow(',1)[1].split('@Composable',1)[0]
+    assert 'SettingsRowTitle(title, enabled' in home_row
+    assert 'FeatureSummaryText(summary, enabled)' in home_row
+    assert 'SettingsSwitch(checked, title, enabled, onCheckedChange)' in home_row
+    assert 'SettingsToggleVisual(' not in home_row and '.settingsToggleable(' not in home_row
+    assert 'mergeDescendants' not in home_row and home_row.count('SettingsSwitch(') == 1
+    detail_switch_row=function_body(components,'SettingsSwitchRow')
+    assert '.settingsToggleable(' not in detail_switch_row and 'mergeDescendants' not in detail_switch_row
+    assert detail_switch_row.count('SettingsSwitch(checked, title, enabled, onCheckedChange)') == 1
+    assert 'detailHint?.let { InteractionHint(it) }' in home_row
+    assert 'Modifier.settingsClick(enabled, onOpen)' in home_row
+    assert 'SettingsRowTitle(title, enabled)' in components
+    assert 'FeatureSummaryText(summary, enabled)' in components
+    feature_title=components.split('internal fun SettingsRowTitle(',1)[1].split('@Composable',1)[0]
+    assert 'fontSize = 15.sp' in feature_title and 'FontWeight.Medium' in feature_title
+    feature_summary=components.split('internal fun FeatureSummaryText(',1)[1].split('@Composable',1)[0]
+    assert 'fontSize = 12.sp' in feature_summary
+    assert 'MiuixTheme.colorScheme.onSurfaceVariantSummary' in feature_summary
+    own_theme=read('ui/OwnTheme.kt')
+    assert 'onSurfaceVariantSummary = accent' in own_theme
+    assert 'val accent = if (dark) SettingsPalette.DarkAccent else SettingsPalette.LightAccent' in own_theme
+    assert 'settingsSurface(accent = accent, radius = radius)' in glass
+    assert 'SettingsSwitchRow(checked, title, summary, enabled, onCheckedChange)' in glass
+    for removed in ('com.kyant.backdrop','RuntimeShader','blur(', 'lens(', 'radialGradient(', 'linearGradient('):
+        assert removed not in components,removed
+        assert removed not in scaffold,removed
+    for tone in ('F7F8FA','17191B','74797F','BEC3C8'):
+        assert tone in components,tone
+    assert components.count('indication = null') >= 2
+    assert '.settingsToggleable(checked, enabled, onCheckedChange)' in components
+    assert 'drawCircle(thumb.copy' in components
+    assert 'imageVector' not in scaffold
+    assert 'ignoreAssetsPatterns.addAll' in build
+    for asset in ('script_plugin_agent_guide.md', 'SCRIPT_PLUGIN_API.md', 'terminal'):
+        assert f'"{asset}"' in build,asset
+    for token in ('headerHeight','actionHeight','imePadding','navigationButtonBottomInset','LocalSettingsNavigateBack'):
+        assert token in scaffold,token
+    assert 'RegisterSettingsBackHandler(onBack)' in scaffold
+    assert 'legacy' in scaffold.lower()
+    assert 'floatingActions: @Composable (() -> Unit)? = null' in scaffold
+    assert 'Alignment.BottomEnd' in scaffold and 'floatingLift = 32.dp' in scaffold
+    assert 'PageViewportPolicy.measure(' in scaffold and 'geometry.actionLimit' in scaffold
+    assert 'Modifier.fillMaxSize().padding(top = contentTop, bottom = contentBottom).clipToBounds()' in scaffold
+    assert 'content(PaddingValues())' in scaffold
+    assert 'scrollBehavior.state.heightOffsetLimit = 0f' in scaffold
+    assert 'geometry.actionLimit.toDp()' in scaffold and 'PageViewportPolicy.measure(' in scaffold
+    actions=(ROOT/'app/src/main/java/dev/own/ui/SettingsFloatingActions.kt').read_text()
+    assert 'Column(' in actions and 'settingsClick(enabled = action.enabled' in actions
+    assert 'rootProject.name = "Own"' in (ROOT/'settings.gradle.kts').read_text()
+    assert 'OwnIdentity.diagnosticMessage(message)' in read('utils/HLog.java')
+    for name in ('MiuixSettingsPage.kt','MiuixSettingsPagePages.kt','MiuixSettingsPageSections.kt'):
+        assert 'text = "›"' not in read('ui/miuix/'+name),name
+    injector=read('hooks/api/ui/SettingsInjector.java')
+    assert 'PREFS_TITLE = "Own"' in injector
+    assert 'hookLauncherPlusMenu();' in injector
+    assert 'QUICK_TERMINATE_PLUS_MENU_ID = 0x57584551' in injector
+    assert 'QuickTerminateRuntime.terminateCurrentProcess();' in injector
+    support=read('hooks/items/selectedmessages/ScheduledTaskSendSupport.kt')
+    assert 'scheduleOnly = true' in support
+    scope=read('OwnHostScope.java')
+    assert 'index <= 4' in scope and 'isSupportedProcess' in scope
+    entry=(product/'runtime/HostRuntime.java').read_text()
+    metadata=(ROOT/'app/src/main/resources/META-INF/xposed/java_init.list').read_text().strip()
+    assert metadata=='dev.own.runtime.OwnModule'
+    assert 'FeatureAssembly.create()' in read('hooks/core/FeatureRegistry.kt')
+    assert 'ScriptPluginRuntime.installAppBrandProcess(' in entry
+    assert 'if (appBrandProcess)' in entry
+    assert 'initModule(app, host)' in entry
+    policy=read('hooks/items/script/OwnLocalPluginPolicy.kt')
+    for capability in ('AGENT_ENABLED','ONLINE_PLUGINS_ENABLED','MODULE_UPDATES_ENABLED'):
+        assert f'const val {capability} = false' in policy
+    license_path=ROOT/'app/src/main/assets/third_party/AndroidLiquidGlass/LICENSE'
+    assert license_path.is_file() and 'Apache License' in license_path.read_text()
+    print('Own source scope PASS: 14 visible features, 16 components, independent product/bootstrap/navigation layers, classified neutral design, inline search, host information, scheduled chat/Moments paths, excluded Agent/market, retained compatibility APIs/package/config.')
+
+if __name__=='__main__':
+    main()

@@ -1,0 +1,81 @@
+package dev.own.hooks.items.settings
+
+import dev.own.dexkit.SettingsDexFinder
+import dev.own.hooks.api.ui.SettingsInjector
+import dev.own.hooks.core.DexInstallScheduler
+import dev.own.hooks.core.Feature
+import dev.own.hooks.core.FeatureContext
+import dev.own.ui.FeatureSettingsProvider
+import dev.own.utils.HLog
+
+/**
+ * 微信 8.0.78 (3180) 设置页右上角原生 Wx-enh 文字入口；保留快捷终止加号 Hook。
+ */
+class SettingsFeature : Feature {
+    override fun featureId(): String = ID
+
+    override fun name(): String = "设置入口"
+
+    @Throws(Throwable::class)
+    override fun onInit(context: FeatureContext) {
+        // This build keeps its sole entry in WeChat's native Settings page.
+    }
+
+    @Throws(Throwable::class)
+    override fun install(context: FeatureContext) {
+        DexInstallScheduler.runDexKitTask {
+            installSettingsHook(context)
+        }
+    }
+
+    private fun installSettingsHook(context: FeatureContext) {
+        try {
+            val settingsDexFinder = SettingsDexFinder(
+                context.dexKitBridge(),
+                context.hostClassLoader(),
+                context.hostContext()
+            )
+            val entrySettings = SettingsEntrySettings(context.hostContext())
+            // Install the shared plus-menu hook once; only QuickTerminate is exposed.
+            settingsDexFinder.resolveAll(true)
+
+            val injector = SettingsInjector(
+                context.hostContext(),
+                context.hostClassLoader(),
+                settingsDexFinder,
+                entrySettings
+            )
+            injector.hookSettings()
+        } catch (e: Throwable) {
+            HLog.e("[Own:Settings] 设置入口安装失败", e)
+        }
+    }
+
+    companion object {
+        const val ID = "settings"
+    }
+}
+
+class SettingsEntryProvider : FeatureSettingsProvider {
+    override fun featureId(): String = SettingsFeature.ID
+
+    override fun title(): String = "入口设置"
+
+    override fun subtitle(): String = "控制加号菜单和长按加号入口"
+
+    override fun category(): String = FeatureSettingsProvider.CATEGORY_PRACTICAL
+}
+
+class PluginAgentEntryProvider : FeatureSettingsProvider {
+    override fun featureId(): String = ID
+
+    override fun title(): String = "插件 Agent 入口"
+
+    override fun subtitle(): String = "控制右上角加号菜单中的 Agent 入口"
+
+    override fun category(): String = FeatureSettingsProvider.CATEGORY_PRACTICAL
+
+    companion object {
+        const val ID = "plugin_agent_entry"
+    }
+}

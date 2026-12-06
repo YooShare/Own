@@ -1,0 +1,44 @@
+{
+  "result": "PASS",
+  "package": "dev.own",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "apkBytes": 4392772,
+  "apkSha256": "4336a198c792c95320f132597e23c1ca83e40ea8ed3e89dbdd5ebbf6a24c312b",
+  "certificateSha256": "f431a4ab265ba2bd10b6aff818ee998fb04bf31f8ac39777ddf4e4762b96e494",
+  "apkV2Verified": true,
+  "entry": "dev.own.runtime.OwnModule",
+  "nativeLibraries": [
+    "lib/arm64-v8a/libandroidx.graphics.path.so",
+    "lib/arm64-v8a/libbsh_rs.so",
+    "lib/arm64-v8a/libdexkit.so",
+    "lib/arm64-v8a/libown_crash.so",
+    "lib/arm64-v8a/libsilk_codec.so"
+  ],
+  "requiredDynamicClasses": [
+    "Ldev/own/runtime/OwnModule;",
+    "Ldev/own/crash/NativeCrashBridge;",
+    "Ldev/own/hooks/items/script/engine/RustScriptInterpreter;",
+    "Ldev/own/hooks/items/script/ScriptPluginRuntime;",
+    "Ldev/own/hooks/items/script/ScriptPluginBridge;",
+    "Ldev/own/hooks/items/script/ScriptMessageBean;",
+    "Ldev/own/hooks/api/core/WeChatApis;",
+    "Ldev/own/hooks/api/model/WeChatMessage;",
+    "Ldev/own/utils/KavaReflector;",
+    "Lbshrs/PluginCompatibility;",
+    "Lme/yun/bsh/rust/Native;",
+    "Lme/yun/silk/SilkCodec;",
+    "Lorg/luckypray/dexkit/DexKitBridge;"
+  ],
+  "staleFirstPartyClasses": [],
+  "ownCrashExports": [
+    "Java_dev_own_crash_NativeCrashBridge_nativeInstall"
+  ],
+  "ownCrashLoadAlignments": [
+    16384,
+    16384,
+    16384,
+    16384
+  ],
+  "boundary": "APK structure, signature, R8 retention and native ABI only; no installation, ART or device behavior tested"
+}

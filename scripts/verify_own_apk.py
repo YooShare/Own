@@ -1,0 +1,114 @@
+"""Verify the actual Own Release APK identity, retained script API and first-party JNI."""
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import re
+import struct
+import subprocess
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts.apk_evidence.dex import Dex
+
+RETAINED = [
+    'Ldev/own/runtime/OwnModule;',
+    'Ldev/own/crash/NativeCrashBridge;',
+    'Ldev/own/hooks/items/script/engine/RustScriptInterpreter;',
+    'Ldev/own/hooks/items/script/ScriptPluginRuntime;',
+    'Ldev/own/hooks/items/script/ScriptPluginBridge;',
+    'Ldev/own/hooks/items/script/ScriptMessageBean;',
+    'Ldev/own/hooks/api/core/WeChatApis;',
+    'Ldev/own/hooks/api/model/WeChatMessage;',
+    'Ldev/own/utils/KavaReflector;',
+    'Lbshrs/PluginCompatibility;',
+    'Lme/yun/bsh/rust/Native;',
+    'Lme/yun/silk/SilkCodec;',
+    'Lorg/luckypray/dexkit/DexKitBridge;',
+]
+
+
+def require(condition, text):
+    if not condition: raise ValueError(text)
+
+
+def elf_symbols(blob):
+    require(blob[:6] == b'\x7fELF\x02\x01', 'native payload is not little-endian ELF64')
+    require(struct.unpack_from('<H',blob,18)[0] == 183, 'native payload is not AArch64')
+    shoff=struct.unpack_from('<Q',blob,40)[0]
+    shsize, shcount = struct.unpack_from('<HH',blob,58)
+    sections=[struct.unpack_from('<IIQQQQIIQQ',blob,shoff+i*shsize) for i in range(shcount)]
+    result=[]
+    for section in sections:
+        if section[1] != 11: continue
+        strings=sections[section[6]]
+        names=blob[strings[4]:strings[4]+strings[5]]
+        for offset in range(section[4],section[4]+section[5],section[9]):
+            name,info,_,index,_,_=struct.unpack_from('<IBBHQQ',blob,offset)
+            if index != 0 and info >> 4 in (1,2):
+                end=names.index(b'\0',name)
+                result.append(names[name:end].decode('ascii','replace'))
+    phoff=struct.unpack_from('<Q',blob,32)[0]
+    phsize,phcount=struct.unpack_from('<HH',blob,54)
+    alignments=[]
+    for i in range(phcount):
+        values=struct.unpack_from('<IIQQQQQQ',blob,phoff+i*phsize)
+        if values[0] == 1: alignments.append(values[7])
+    return result, alignments
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('apk',type=Path)
+    parser.add_argument('--certificate',required=True)
+    parser.add_argument('--report',type=Path)
+    args=parser.parse_args()
+    apk=args.apk.resolve(strict=True)
+    sdk=ROOT/'.dev-tools/android-sdk/build-tools/36.0.0'
+    badging=subprocess.run([str(sdk/'aapt.exe'),'dump','badging',str(apk)],capture_output=True,check=True).stdout.decode('utf-8','replace')
+    require("package: name='dev.own' versionCode='1' versionName='1.0.0'" in badging,'incorrect final APK package/version')
+    require("native-code: 'arm64-v8a'" in badging,'incorrect final APK native ABI')
+    verify=subprocess.run([str(sdk/'apksigner.bat'),'verify','--verbose','--print-certs',str(apk)],capture_output=True,check=True)
+    signature=verify.stdout.decode('utf-8','replace')
+    expected=args.certificate.lower().replace(':','')
+    require('certificate SHA-256 digest: '+expected in signature,'final certificate is not the expected new Own signer')
+    require('Verified using v2 scheme (APK Signature Scheme v2): true' in signature,'APK v2 signature was not verified')
+    classes=set()
+    with zipfile.ZipFile(apk) as archive:
+        names=archive.namelist()
+        require(len(names)==len(set(names)),'APK contains duplicate ZIP paths')
+        entry=archive.read('META-INF/xposed/java_init.list').decode().strip()
+        require(entry=='dev.own.runtime.OwnModule','stale Xposed entry')
+        native=[name for name in names if name.startswith('lib/') and name.endswith('.so')]
+        require(all(name.startswith('lib/arm64-v8a/') for name in native),'unexpected native ABI directory')
+        required_libraries={'libown_crash.so','libbsh_rs.so','libdexkit.so','libsilk_codec.so'}
+        require(required_libraries.issubset({Path(name).name for name in native}),'required native library missing')
+        require(not any(Path(name).name in {'libyoo_crash.so','libhchat_crash.so'} for name in native),'old crash library was packaged')
+        for name in names:
+            if re.fullmatch(r'classes\d*\.dex',name):
+                for definition,_ in Dex(archive.read(name),name).classes(): classes.add(definition['descriptor'])
+        require(set(RETAINED).issubset(classes),'R8 removed/renamed required dynamic types: '+str(sorted(set(RETAINED)-classes)))
+        old_classes=sorted(c for c in classes if c.startswith(('Ldev/yoo/','Lh/Hchat/','Ldev/wxenh/')))
+        require(not old_classes,'stale first-party class definitions: '+str(old_classes[:10]))
+        exports,alignments=elf_symbols(archive.read('lib/arm64-v8a/libown_crash.so'))
+        require('Java_dev_own_crash_NativeCrashBridge_nativeInstall' in exports,'new JNI export missing')
+        require(not any('dev_yoo' in name or 'h_Hchat' in name for name in exports),'stale crash JNI exports')
+        require(alignments and min(alignments)>=16384,'Own crash JNI LOAD segments are not 16KiB aligned')
+    result={
+        'result':'PASS','package':'dev.own','versionName':'1.0.0','versionCode':1,
+        'apkBytes':apk.stat().st_size,'apkSha256':hashlib.sha256(apk.read_bytes()).hexdigest(),
+        'certificateSha256':expected,'apkV2Verified':True,'entry':entry,
+        'nativeLibraries':native,'requiredDynamicClasses':RETAINED,
+        'staleFirstPartyClasses':old_classes,'ownCrashExports':exports,
+        'ownCrashLoadAlignments':alignments,
+        'boundary':'APK structure, signature, R8 retention and native ABI only; no installation, ART or device behavior tested'
+    }
+    if args.report:
+        args.report.parent.mkdir(parents=True,exist_ok=True)
+        args.report.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    print(json.dumps(result,ensure_ascii=False,indent=2))
+
+
+if __name__=='__main__': main()

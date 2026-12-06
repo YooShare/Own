@@ -1,0 +1,21 @@
+* text=auto
+*.md text eol=lf
+*.java text eol=lf
+*.kt text eol=lf
+*.kts text eol=lf
+*.py text eol=lf
+*.sh text eol=lf
+*.xml text eol=lf
+*.properties text eol=lf
+gradlew text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.aar binary
+*.jar binary
+*.so binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.zip binary
+# Cargo verifies vendored file bytes; never convert their original line endings.
+third_party/beanshell-rust/vendor/** -text
